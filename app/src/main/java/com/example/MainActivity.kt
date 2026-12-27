@@ -92,6 +92,7 @@ import com.example.data.remote.OcrExtractorService
 import com.example.data.repository.DocFlowRepository
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LoadingStateBox
+import com.example.ui.components.SendToWebAppSheet
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ClientsScreen
 import com.example.ui.screens.DashboardScreen
@@ -357,6 +358,9 @@ private fun DocFlowWorkspace(
     val pendingClientDraft by viewModel.pendingClientDraft.collectAsStateWithLifecycle()
     val pendingProposalDraft by viewModel.pendingProposalDraft.collectAsStateWithLifecycle()
     val pendingFormDraft by viewModel.pendingFormDraft.collectAsStateWithLifecycle()
+    val submissionsState by viewModel.submissionsState.collectAsStateWithLifecycle()
+    val sendProgress by viewModel.sendProgress.collectAsStateWithLifecycle()
+    val sendSheetRequest by viewModel.sendSheetRequest.collectAsStateWithLifecycle()
 
     LaunchedEffect(toastMessage) {
         val msg = toastMessage
@@ -373,6 +377,7 @@ private fun DocFlowWorkspace(
     val integrationsList = (integrationsState as? UiState.Success)?.data.orEmpty()
     val invitesList = (invitesState as? UiState.Success)?.data.orEmpty()
     val accessRequestsList = (accessRequestsState as? UiState.Success)?.data.orEmpty()
+    val submissionsList = (submissionsState as? UiState.Success)?.data.orEmpty()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -488,6 +493,7 @@ private fun DocFlowWorkspace(
                                 clients = clientsList,
                                 proposals = proposalsList,
                                 forms = formsList,
+                                submissions = submissionsList,
                                 ocrCount = ocrHistoryList.size,
                                 integrations = integrationsList,
                                 onOpenOcr = { currentTab = AppTab.OCR },
@@ -510,7 +516,13 @@ private fun DocFlowWorkspace(
                                     viewModel.queueFormDraft(RegistrationForm())
                                     currentTab = AppTab.FORMS
                                 },
-                                onOpenIntegrations = { showIntegrations = true }
+                                onOpenIntegrations = { showIntegrations = true },
+                                onOpenSendSheet = {
+                                    viewModel.openSendSheet(
+                                        proposal = proposalsList.firstOrNull(),
+                                        form = formsList.firstOrNull()
+                                    )
+                                }
                             )
                         }
 
@@ -679,6 +691,13 @@ private fun DocFlowWorkspace(
                                         currentTab = AppTab.FORMS
                                         viewModel.notifyUser("Dados transferidos para nova Ficha R&J Imóveis!")
                                     },
+                                    onSendToWebApp = { proposal ->
+                                        val matchingForm = formsList.firstOrNull { f ->
+                                            (proposal.clientId.isNotBlank() && f.clientId == proposal.clientId) ||
+                                                (proposal.clientDocument.isNotBlank() && f.cpfOrCnpj == proposal.clientDocument)
+                                        }
+                                        viewModel.openSendSheet(proposal = proposal, form = matchingForm)
+                                    },
                                     onNotify = { msg -> viewModel.notifyUser(msg) }
                                 )
                             }
@@ -703,6 +722,13 @@ private fun DocFlowWorkspace(
                                         viewModel.queueProposalDraft(form.toCommercialProposal(nextNum, today))
                                         currentTab = AppTab.PROPOSALS
                                         viewModel.notifyUser("Dados transferidos para nova Proposta REJ!")
+                                    },
+                                    onSendToWebApp = { form ->
+                                        val matchingProp = proposalsList.firstOrNull { p ->
+                                            (form.clientId.isNotBlank() && p.clientId == form.clientId) ||
+                                                (form.cpfOrCnpj.isNotBlank() && p.clientDocument == form.cpfOrCnpj)
+                                        }
+                                        viewModel.openSendSheet(proposal = matchingProp, form = form)
                                     },
                                     onNotify = { msg -> viewModel.notifyUser(msg) }
                                 )
@@ -748,6 +774,27 @@ private fun DocFlowWorkspace(
                 viewModel.clearSyncFeedback()
                 showIntegrations = false
             }
+        )
+    }
+
+    sendSheetRequest?.let { req ->
+        SendToWebAppSheet(
+            proposals = proposalsList,
+            forms = formsList,
+            initialProposal = req.initialProposal,
+            initialForm = req.initialForm,
+            progress = sendProgress,
+            onSend = { prop, form, attachments, notes, autoAttachPdfs ->
+                viewModel.sendDossierPackage(
+                    context = context,
+                    proposal = prop,
+                    form = form,
+                    localAttachments = attachments,
+                    notes = notes,
+                    autoAttachPdfs = autoAttachPdfs
+                )
+            },
+            onDismiss = { viewModel.closeSendSheet() }
         )
     }
 }

@@ -18,6 +18,7 @@ import com.example.data.model.BuyerProfile
 import com.example.data.model.CommercialProposal
 import com.example.data.model.ProponentData
 import com.example.data.model.RegistrationForm
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
@@ -150,8 +151,24 @@ object PdfFormExporter {
 
     fun exportProposalPdf(context: Context, proposal: CommercialProposal): Result<Intent> {
         return runCatching {
-            val pdf = PdfDocument()
-            val page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create())
+            val pdf = buildProposalPdf(context, proposal)
+            saveAndSharePdf(context, pdf, proposalFileName(proposal), "Proposta Comercial ${proposal.proposalNumber}")
+        }
+    }
+
+    fun generateProposalPdfBytes(context: Context, proposal: CommercialProposal): Result<Pair<String, ByteArray>> {
+        return runCatching {
+            val pdf = buildProposalPdf(context, proposal)
+            proposalFileName(proposal) to pdfToBytes(pdf)
+        }
+    }
+
+    private fun proposalFileName(proposal: CommercialProposal): String =
+        "proposta_${proposal.proposalNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.pdf"
+
+    private fun buildProposalPdf(context: Context, proposal: CommercialProposal): PdfDocument {
+        val pdf = PdfDocument()
+        val page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create())
             val c = page.canvas
             val rejLogo = BitmapFactory.decodeResource(context.resources, R.drawable.logo_rej_imoveis)
 
@@ -261,8 +278,7 @@ object PdfFormExporter {
 
             rejLogo?.recycle()
             pdf.finishPage(page)
-            saveAndSharePdf(context, pdf, "proposta_${proposal.proposalNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.pdf", "Proposta Comercial ${proposal.proposalNumber}")
-        }
+            return pdf
     }
 
     private fun ProponentData.ifEmptyFallback(name: String, doc: String): ProponentData =
@@ -300,8 +316,24 @@ object PdfFormExporter {
 
     fun exportRegistrationFormPdf(context: Context, form: RegistrationForm): Result<Intent> {
         return runCatching {
-            val pdf = PdfDocument()
-            val cw = PAGE_W - MARGIN * 2
+            val pdf = buildRegistrationFormPdf(context, form)
+            saveAndSharePdf(context, pdf, registrationFormFileName(form), "Ficha Cadastral R&J — ${form.fullNameOrCompany}")
+        }
+    }
+
+    fun generateRegistrationFormPdfBytes(context: Context, form: RegistrationForm): Result<Pair<String, ByteArray>> {
+        return runCatching {
+            val pdf = buildRegistrationFormPdf(context, form)
+            registrationFormFileName(form) to pdfToBytes(pdf)
+        }
+    }
+
+    private fun registrationFormFileName(form: RegistrationForm): String =
+        "ficha_rej_${form.fullNameOrCompany.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(24).ifBlank { "cadastro" }}.pdf"
+
+    private fun buildRegistrationFormPdf(context: Context, form: RegistrationForm): PdfDocument {
+        val pdf = PdfDocument()
+        val cw = PAGE_W - MARGIN * 2
             val rejLogo = BitmapFactory.decodeResource(context.resources, R.drawable.logo_rej_imoveis)
 
             // PAGE 1: Seção 01 (1º Proponente) + Seção 02 (2º Proponente)
@@ -425,9 +457,7 @@ object PdfFormExporter {
 
             rejLogo?.recycle()
             pdf.finishPage(p2)
-            val fileName = "ficha_rej_${form.fullNameOrCompany.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(24)}.pdf"
-            saveAndSharePdf(context, pdf, fileName, "Ficha Cadastral R&J — ${form.fullNameOrCompany}")
-        }
+            return pdf
     }
 
     private fun drawQuestionYesNoBar(c: Canvas, y: Float, cw: Float, question: String, value: String): Float {
@@ -596,6 +626,16 @@ object PdfFormExporter {
             if (line.isNotEmpty() && lineCount < maxLines) { c.drawText(line, x, y, paint); y += lineHeight; lineCount++ }
         }
         return y
+    }
+
+    private fun pdfToBytes(pdf: PdfDocument): ByteArray {
+        val out = ByteArrayOutputStream()
+        try {
+            pdf.writeTo(out)
+            return out.toByteArray()
+        } finally {
+            pdf.close()
+        }
     }
 
     private fun saveAndSharePdf(context: Context, pdf: PdfDocument, fileName: String, subject: String): Intent {

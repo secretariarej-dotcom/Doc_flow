@@ -14,6 +14,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  getDocs,
   onSnapshot,
   query,
   where,
@@ -68,6 +69,8 @@ const state = {
   proposals: [],
   forms: [],
   clients: [],
+  submissions: [],
+  submissionsInitialized: false,
   invites: [],
   accessRequests: [],
   myInvite: null,
@@ -77,6 +80,11 @@ const state = {
   formSearch: "",
   formStatus: "TODAS",
   clientSearch: "",
+  submissionSearch: "",
+  submissionStatus: "TODOS",
+  syncErrors: {},
+  activeDatabaseId: DEFAULT_META.databaseId,
+  activeProjectId: DEFAULT_META.projectId,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -261,8 +269,26 @@ function unsubscribeData() {
   state.proposals = [];
   state.forms = [];
   state.clients = [];
+  state.submissions = [];
+  state.submissionsInitialized = false;
   state.invites = [];
   state.accessRequests = [];
+  state.syncErrors = {};
+  renderSyncErrorBanner();
+}
+
+function renderSyncErrorBanner() {
+  const el = $("#sync-error-banner");
+  if (!el) return;
+  const entries = Object.entries(state.syncErrors || {});
+  if (!entries.length) {
+    el.classList.add("hidden");
+    el.textContent = "";
+    return;
+  }
+  const summary = entries.map(([label, msg]) => `${label}: ${msg}`).join(" • ");
+  el.textContent = `Falha na sincronização em tempo real — ${summary}. Verifique o login Google (${ADMIN_EMAIL}) e o Database ID configurado (${state.activeDatabaseId}).`;
+  el.classList.remove("hidden");
 }
 
 function unsubscribeAll() {
@@ -407,22 +433,55 @@ function subscribeTeamData() {
 
   const onErr = (label) => (err) => {
     console.error(label, err);
-    showToast(`Erro ao sincronizar ${label}: ${err.message || "verifique permissões"}`);
+    const msg = err?.code === "permission-denied"
+      ? "sem permissão (verifique se esta conta está autorizada)"
+      : (err?.message || "verifique permissões");
+    state.syncErrors[label] = msg;
+    renderSyncErrorBanner();
+    showToast(`Erro ao sincronizar ${label}: ${msg}`);
+  };
+
+  const clearErr = (label) => {
+    if (state.syncErrors[label]) {
+      delete state.syncErrors[label];
+      renderSyncErrorBanner();
+    }
   };
 
   state.unsubscribers.push(
     onSnapshot(scopedQuery("proposals"), (snap) => {
+      clearErr("propostas");
       state.proposals = sortByUpdatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
       renderAll();
     }, onErr("propostas")),
     onSnapshot(scopedQuery("registrationForms"), (snap) => {
+      clearErr("fichas");
       state.forms = sortByUpdatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
       renderAll();
     }, onErr("fichas")),
     onSnapshot(scopedQuery("clients"), (snap) => {
+      clearErr("clientes");
       state.clients = sortByUpdatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
       renderAll();
-    }, onErr("clientes"))
+    }, onErr("clientes")),
+    onSnapshot(scopedQuery("submissions"), (snap) => {
+      clearErr("envios");
+      if (state.submissionsInitialized) {
+        snap.docChanges().forEach((change) => {
+          if (change.type === "added") {
+            const sub = change.doc.data() || {};
+            if (sub.status === "ENVIADO") {
+              showToast(`Novo envio recebido: ${sub.clientName || sub.title || "Dossiê"}`);
+            }
+          }
+        });
+      }
+      state.submissionsInitialized = true;
+      state.submissions = [...snap.docs.map((d) => ({ id: d.id, ...d.data() }))].sort(
+        (a, b) => tsMillis(b.sentAt || b.updatedAt || b.createdAt) - tsMillis(a.sentAt || a.updatedAt || a.createdAt)
+      );
+      renderAll();
+    }, onErr("envios"))
   );
 
   if (state.isAdmin) {
@@ -459,6 +518,8 @@ async function initFirebaseFromConfig(cfg) {
     state.app = app;
     state.auth = getAuth(app);
     state.db = getFirestore(app, cfg.databaseId);
+    state.activeProjectId = cfg.projectId;
+    state.activeDatabaseId = cfg.databaseId;
     showAuthError("");
     onAuthStateChanged(state.auth, evaluateUserAccess);
     return true;
@@ -473,7 +534,9 @@ function statusPill(status) {
   const labels = {
     RASCUNHO: "Rascunho",
     ENVIADA: "Enviada",
+    ENVIADO: "Enviado",
     APROVADA: "Aprovada",
+    APROVADO: "Aprovado",
     RECUSADA: "Recusada",
     PENDENTE: "Pendente",
     EM_ANALISE: "Em análise",
@@ -489,6 +552,7 @@ function switchView(view) {
   state.view = view;
   const titles = {
     dashboard: ["Visão Geral", state.isAdmin ? "Consolidado de toda a equipe R&J Imóveis" : "Seus registros sincronizados em tempo real"],
+    submissions: ["Caixa de Envios", "Dossiês com Proposta, Ficha Cadastral e documentos anexos enviados pelo app"],
     proposals: ["Propostas Comerciais (R&J Imóveis)", "Gerencie, converta em ficha, envie no WhatsApp e imprima em PDF"],
     forms: ["Fichas Cadastrais (R&J Imóveis)", "Aquisição de imóvel por financiamento imobiliário — 2 páginas A4"],
     clients: ["Cadastro de Clientes", "Base unificada de clientes PF e PJ"],
@@ -498,7 +562,7 @@ function switchView(view) {
   $("#page-title").textContent = t;
   $("#page-subtitle").textContent = sub;
 
-  ["dashboard", "proposals", "forms", "clients", "team"].forEach((v) => {
+  ["dashboard", "submissions", "proposals", "forms", "clients", "team"].forEach((v) => {
     $(`#view-${v}`)?.classList.toggle("hidden", v !== view);
   });
   $$(".nav-btn").forEach((btn) => {
@@ -508,10 +572,18 @@ function switchView(view) {
 
 function renderAll() {
   const pendingReqCount = state.accessRequests.filter((r) => r.status === "PENDING").length;
+  const newSubmissionsCount = state.submissions.filter((s) => s.status === "ENVIADO").length;
+  const activeSubmissionsCount = state.submissions.filter((s) => s.status === "ENVIADO" || s.status === "EM_ANALISE").length;
+
   $("#nav-count-proposals").textContent = state.proposals.length;
   $("#nav-count-forms").textContent = state.forms.length;
   $("#nav-count-clients").textContent = state.clients.length;
   $("#nav-count-requests").textContent = pendingReqCount;
+  const subBadge = $("#nav-count-submissions");
+  if (subBadge) {
+    subBadge.textContent = newSubmissionsCount > 0 ? newSubmissionsCount : state.submissions.length;
+    subBadge.classList.toggle("has-items", newSubmissionsCount > 0);
+  }
 
   const approvedCount = state.proposals.filter((p) => p.status === "APROVADA").length;
   const totalVol = state.proposals.reduce((acc, p) => acc + Number(p.totalValue || 0), 0);
@@ -523,12 +595,315 @@ function renderAll() {
   $("#kpi-forms-count").textContent = state.forms.length;
   $("#kpi-forms-pending").textContent = `${pendingForms} pendente(s) / em análise`;
   $("#kpi-clients-count").textContent = state.clients.length;
+  if ($("#kpi-submissions-count")) $("#kpi-submissions-count").textContent = state.submissions.length;
+  if ($("#kpi-submissions-pending")) $("#kpi-submissions-pending").textContent = `${activeSubmissionsCount} aguardando / em análise`;
+
+  const syncInfo = $("#submissions-sync-info");
+  if (syncInfo) {
+    const scopeLabel = state.isAdmin ? "visão completa da equipe (Admin)" : "apenas seus envios";
+    const errText = state.syncErrors.envios ? ` • Erro: ${state.syncErrors.envios}` : " • Conectado em tempo real";
+    syncInfo.textContent = `Banco: ${state.activeProjectId} / ${state.activeDatabaseId} • Perfil: ${scopeLabel} • ${state.submissions.length} envio(s)${errText}`;
+  }
 
   renderDashboardTables();
+  renderSubmissionsTable();
   renderProposalsTable();
   renderFormsTable();
   renderClientsTable();
   if (state.isAdmin) renderTeamView();
+}
+
+function formatTsPtBr(ts) {
+  const ms = tsMillis(ts);
+  if (!ms) return "—";
+  return new Date(ms).toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function categoryLabel(cat) {
+  const map = {
+    PROPOSTA_PDF: "Proposta PDF",
+    FICHA_PDF: "Ficha Cadastral PDF",
+    RG_CNH: "RG / CNH",
+    CPF: "CPF",
+    COMPROVANTE_RESIDENCIA: "Comp. Residência",
+    COMPROVANTE_RENDA: "Comp. Renda",
+    DOC_ANEXO: "Doc. Anexo",
+  };
+  return map[cat] || "Outro";
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n <= 0) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+}
+
+function renderSubmissionsTable() {
+  const wrap = $("#submissions-table-wrap");
+  if (!wrap) return;
+  const q = state.submissionSearch.trim().toLowerCase();
+  const rows = state.submissions.filter((s) => {
+    const matchStatus = state.submissionStatus === "TODOS" || s.status === state.submissionStatus;
+    const matchText = !q ||
+      String(s.clientName || "").toLowerCase().includes(q) ||
+      String(s.clientDocument || "").toLowerCase().includes(q) ||
+      String(s.enterprise || "").toLowerCase().includes(q) ||
+      String(s.proposalNumber || "").toLowerCase().includes(q) ||
+      String(s.brokerName || "").toLowerCase().includes(q) ||
+      String(s.createdByName || "").toLowerCase().includes(q) ||
+      String(s.title || "").toLowerCase().includes(q);
+    return matchStatus && matchText;
+  });
+
+  if (!rows.length) {
+    wrap.innerHTML = `<div class="empty-state">Nenhum envio encontrado ainda. No app DocFlow, toque no botão <strong>Enviar</strong> para enviar Proposta, Ficha Cadastral e anexos automaticamente para cá.</div>`;
+    return;
+  }
+
+  wrap.innerHTML = `<table>
+    <thead>
+      <tr>
+        <th>Data</th>
+        <th>Cliente / Imóvel</th>
+        <th>Pacote</th>
+        <th>Valor</th>
+        <th>Status</th>
+        <th>Ações</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rows.map((s) => {
+        const subLine = [s.enterprise, s.unit ? `Unid. ${s.unit}` : ""].filter(Boolean).join(" • ");
+        const statusCell = state.isAdmin
+          ? `<select class="inline-status" data-kind="submission" data-id="${escapeHtml(s.id)}">
+              ${["ENVIADO", "EM_ANALISE", "APROVADO", "AJUSTES"].map((st) =>
+                `<option value="${st}" ${s.status === st ? "selected" : ""}>${{ ENVIADO: "Enviado", EM_ANALISE: "Em análise", APROVADO: "Aprovado", AJUSTES: "Ajustes" }[st]}</option>`
+              ).join("")}
+            </select>`
+          : statusPill(s.status);
+        return `<tr>
+          <td class="mono" style="white-space:nowrap;font-size:12px;">${escapeHtml(formatTsPtBr(s.sentAt || s.updatedAt || s.createdAt))}</td>
+          <td>
+            <strong>${escapeHtml(s.clientName || s.title || "—")}</strong>
+            ${subLine ? `<div style="font-size:12px;color:#64748b;">${escapeHtml(subLine)}</div>` : ""}
+            ${attributionBadge(s)}
+          </td>
+          <td>
+            <div class="pkg-badges">
+              ${s.hasProposal ? `<span class="pkg-tag pkg-tag-pdf">Proposta</span>` : ""}
+              ${s.hasForm ? `<span class="pkg-tag pkg-tag-pdf">Ficha</span>` : ""}
+              <span class="pkg-tag">${Number(s.attachmentCount || 0)} arquivo(s)</span>
+            </div>
+          </td>
+          <td class="mono" style="white-space:nowrap;">${Number(s.totalValue || 0) > 0 ? escapeHtml(formatBrl(s.totalValue)) : "—"}</td>
+          <td>${statusCell}</td>
+          <td>
+            <div class="row-actions">
+              <button class="btn btn-primary btn-sm" data-action="open-submission" data-id="${escapeHtml(s.id)}" type="button">Abrir / Baixar</button>
+              <button class="btn btn-danger btn-sm" data-action="delete-submission" data-id="${escapeHtml(s.id)}" type="button">Excluir</button>
+            </div>
+          </td>
+        </tr>`;
+      }).join("")}
+    </tbody>
+  </table>`;
+}
+
+function reassembleAttachments(docs) {
+  const groups = new Map();
+  for (const raw of docs) {
+    const safeMime = ["application/pdf", "image/jpeg", "image/png"].includes(raw.mimeType)
+      ? raw.mimeType
+      : "application/pdf";
+    const key = `${raw.fileName}|${raw.category}|${raw.originalSizeBytes}|${raw.chunkCount}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        fileName: String(raw.fileName || "documento"),
+        mimeType: safeMime,
+        category: String(raw.category || "DOC_ANEXO"),
+        originalSizeBytes: Number(raw.originalSizeBytes || 0),
+        chunkCount: Number(raw.chunkCount || 1),
+        chunks: [],
+      });
+    }
+    groups.get(key).chunks.push({
+      index: Number(raw.chunkIndex || 0),
+      b64: String(raw.dataBase64 || ""),
+    });
+  }
+
+  const files = [];
+  for (const group of groups.values()) {
+    group.chunks.sort((a, b) => a.index - b.index);
+    const byteArrays = [];
+    let valid = true;
+    for (const ch of group.chunks) {
+      if (!ch.b64 || !/^[A-Za-z0-9+/=]+$/.test(ch.b64)) {
+        valid = false;
+        break;
+      }
+      const binary = atob(ch.b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      byteArrays.push(bytes);
+    }
+    if (!valid || !byteArrays.length) continue;
+    const blob = new Blob(byteArrays, { type: group.mimeType });
+    const url = URL.createObjectURL(blob);
+    files.push({
+      fileName: group.fileName,
+      mimeType: group.mimeType,
+      category: group.category,
+      originalSizeBytes: group.originalSizeBytes || blob.size,
+      blob,
+      url,
+    });
+  }
+  return files;
+}
+
+async function openSubmissionModal(sub) {
+  if (!sub) return;
+  const activeUrls = [];
+  const cleanupUrls = () => {
+    while (activeUrls.length) URL.revokeObjectURL(activeUrls.pop());
+  };
+
+  const prop = sub.proposalId ? state.proposals.find((p) => p.id === sub.proposalId) : null;
+  const form = sub.formId ? state.forms.find((f) => f.id === sub.formId) : null;
+
+  openModal(`
+    <div class="modal-header">
+      <div>
+        <h3>${escapeHtml(sub.title || "Dossiê Enviado")}</h3>
+        <div style="font-size:12px;color:#64748b;margin-top:2px;">
+          Enviado em ${escapeHtml(formatTsPtBr(sub.sentAt || sub.createdAt))}
+          ${sub.brokerName ? ` • Corretor: ${escapeHtml(sub.brokerName)}` : ""}
+        </div>
+      </div>
+      <button class="btn btn-outline btn-sm" id="modal-close-sub" type="button">Fechar</button>
+    </div>
+    <div class="modal-body">
+      <div class="total-banner">
+        <div>
+          <strong style="font-size:15px;">${escapeHtml(sub.clientName || "—")}</strong>
+          <div style="font-size:12.5px;color:#475569;">
+            ${[sub.clientDocument, sub.enterprise, sub.unit ? `Unid. ${sub.unit}` : ""].filter(Boolean).map(escapeHtml).join(" • ") || "Sem detalhes extras"}
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          ${statusPill(sub.status)}
+          ${Number(sub.totalValue || 0) > 0 ? `<strong class="mono" style="font-size:15px;">${escapeHtml(formatBrl(sub.totalValue))}</strong>` : ""}
+        </div>
+      </div>
+
+      ${sub.notes ? `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;font-size:13px;"><strong>Observações do envio:</strong><br/>${escapeHtml(sub.notes)}</div>` : ""}
+
+      ${(prop || form) ? `
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${prop ? `<button class="btn btn-outline btn-sm" id="sub-open-proposal" type="button">Abrir Proposta (${escapeHtml(prop.proposalNumber || "ver")})</button>` : ""}
+        ${prop ? `<button class="btn btn-outline btn-sm" id="sub-print-proposal" type="button">Imprimir Proposta PDF</button>` : ""}
+        ${form ? `<button class="btn btn-outline btn-sm" id="sub-open-form" type="button">Abrir Ficha Cadastral</button>` : ""}
+        ${form ? `<button class="btn btn-outline btn-sm" id="sub-print-form" type="button">Imprimir Ficha PDF</button>` : ""}
+      </div>` : ""}
+
+      <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>Arquivos e Documentos Anexos</span>
+        <button class="btn btn-accent btn-sm hidden" id="sub-download-all" type="button">Baixar todos</button>
+      </div>
+      <div id="sub-attachments-area" style="color:#64748b;font-size:13px;">Carregando anexos...</div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" id="modal-close-sub-2" type="button">Fechar</button>
+    </div>
+  `);
+
+  const finishClose = () => { cleanupUrls(); closeModal(); };
+  $("#modal-close-sub")?.addEventListener("click", finishClose);
+  $("#modal-close-sub-2")?.addEventListener("click", finishClose);
+  $("#sub-open-proposal")?.addEventListener("click", () => { finishClose(); openProposalModal(prop); });
+  $("#sub-print-proposal")?.addEventListener("click", () => printProposal(prop));
+  $("#sub-open-form")?.addEventListener("click", () => { finishClose(); openFormModal(form); });
+  $("#sub-print-form")?.addEventListener("click", () => printForm(form));
+
+  try {
+    const attCol = collection(state.db, ...TEAM_BASE, "submissions", sub.id, "attachments");
+    const snap = await getDocs(attCol);
+    const area = $("#sub-attachments-area");
+    if (!area) return;
+
+    if (snap.empty) {
+      area.innerHTML = `<div class="empty-state" style="padding:18px;">Nenhum arquivo binário anexado neste envio.</div>`;
+      return;
+    }
+
+    const files = reassembleAttachments(snap.docs.map((d) => d.data()));
+    files.forEach((f) => activeUrls.push(f.url));
+
+    if (!files.length) {
+      area.innerHTML = `<div class="empty-state" style="padding:18px;">Não foi possível reconstruir os anexos.</div>`;
+      return;
+    }
+
+    const dlAllBtn = $("#sub-download-all");
+    if (dlAllBtn && files.length > 1) {
+      dlAllBtn.classList.remove("hidden");
+      dlAllBtn.addEventListener("click", () => {
+        files.forEach((f, idx) => {
+          setTimeout(() => {
+            const a = document.createElement("a");
+            a.href = f.url;
+            a.download = f.fileName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }, idx * 280);
+        });
+        showToast(`Baixando ${files.length} arquivo(s)...`);
+      });
+    }
+
+    area.innerHTML = `<div class="att-grid">
+      ${files.map((f, idx) => `
+        <div class="att-card">
+          ${f.mimeType.startsWith("image/")
+            ? `<img class="att-thumb" src="${f.url}" alt="${escapeHtml(f.fileName)}" />`
+            : `<div class="att-pdf-icon">PDF</div>`
+          }
+          <div class="att-name">${escapeHtml(f.fileName)}</div>
+          <div class="att-meta">${escapeHtml(categoryLabel(f.category))}${formatBytes(f.originalSizeBytes) ? ` • ${escapeHtml(formatBytes(f.originalSizeBytes))}` : ""}</div>
+          <div class="att-actions">
+            <a class="btn btn-outline btn-sm" href="${f.url}" target="_blank" rel="noopener noreferrer" style="flex:1;">Abrir</a>
+            <button class="btn btn-primary btn-sm" data-dl-idx="${idx}" type="button" style="flex:1;">Baixar</button>
+          </div>
+        </div>
+      `).join("")}
+    </div>`;
+
+    area.querySelectorAll("[data-dl-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const file = files[Number(btn.dataset.dlIdx)];
+        if (!file) return;
+        const a = document.createElement("a");
+        a.href = file.url;
+        a.download = file.fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      });
+    });
+  } catch (err) {
+    const area = $("#sub-attachments-area");
+    if (area) area.innerHTML = `<div class="auth-error">Erro ao carregar anexos: ${escapeHtml(err.message || err)}</div>`;
+  }
 }
 
 function attributionBadge(rec) {
@@ -538,6 +913,24 @@ function attributionBadge(rec) {
 }
 
 function renderDashboardTables() {
+  const dashSubWrap = $("#dash-submissions-table");
+  if (dashSubWrap) {
+    const subRows = state.submissions.slice(0, 5);
+    dashSubWrap.innerHTML = subRows.length
+      ? `<table><thead><tr><th>Data</th><th>Cliente / Dossiê</th><th>Arquivos</th><th>Status</th><th>Ação</th></tr></thead><tbody>${subRows
+          .map(
+            (s) => `<tr>
+              <td class="mono" style="white-space:nowrap;font-size:12px;">${escapeHtml(formatTsPtBr(s.sentAt || s.updatedAt || s.createdAt))}</td>
+              <td><strong>${escapeHtml(s.clientName || s.title || "—")}</strong><div style="font-size:12px;color:#64748b">${escapeHtml([s.enterprise, s.unit ? `Unid. ${s.unit}` : ""].filter(Boolean).join(" • ") || s.title || "")}</div>${attributionBadge(s)}</td>
+              <td><span class="pkg-tag">${Number(s.attachmentCount || 0)} arquivo(s)</span></td>
+              <td>${statusPill(s.status)}</td>
+              <td><button class="btn btn-primary btn-sm" data-action="open-submission" data-id="${escapeHtml(s.id)}" type="button">Abrir / Baixar</button></td>
+            </tr>`
+          )
+          .join("")}</tbody></table>`
+      : `<div class="empty-state">Nenhum envio recebido ainda neste banco (<code>${escapeHtml(state.activeDatabaseId)}</code>). No app DocFlow, toque em <strong>Enviar</strong> para transmitir Proposta, Ficha Cadastral e anexos.</div>`;
+  }
+
   const propRows = state.proposals.slice(0, 5);
   $("#dash-proposals-table").innerHTML = propRows.length
     ? `<table><thead><tr><th>Nº</th><th>Cliente / Imóvel</th><th>Total</th><th>Status</th></tr></thead><tbody>${propRows
@@ -2098,6 +2491,8 @@ function bindEvents() {
   $("#form-search").addEventListener("input", (e) => { state.formSearch = e.target.value; renderFormsTable(); });
   $("#form-status-filter").addEventListener("change", (e) => { state.formStatus = e.target.value; renderFormsTable(); });
   $("#client-search").addEventListener("input", (e) => { state.clientSearch = e.target.value; renderClientsTable(); });
+  $("#submission-search")?.addEventListener("input", (e) => { state.submissionSearch = e.target.value; renderSubmissionsTable(); });
+  $("#submission-status-filter")?.addEventListener("change", (e) => { state.submissionStatus = e.target.value; renderSubmissionsTable(); });
 
   $("#invite-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -2123,7 +2518,7 @@ function bindEvents() {
   document.body.addEventListener("change", async (e) => {
     if (!e.target.classList.contains("inline-status")) return;
     const { kind, id } = e.target.dataset;
-    const colName = kind === "proposal" ? "proposals" : "registrationForms";
+    const colName = kind === "proposal" ? "proposals" : kind === "submission" ? "submissions" : "registrationForms";
     try {
       await updateDoc(teamDoc(colName, id), { status: e.target.value, updatedAt: serverTimestamp() });
       showToast("Status atualizado!");
@@ -2172,6 +2567,18 @@ function bindEvents() {
       if (action === "delete-form" && confirm("Excluir esta ficha cadastral?")) {
         await deleteDoc(teamDoc("registrationForms", id));
         showToast("Ficha excluída.");
+      }
+
+      if (action === "open-submission") {
+        const sub = state.submissions.find((s) => s.id === id);
+        if (sub) await openSubmissionModal(sub);
+      }
+      if (action === "delete-submission" && confirm("Excluir este envio e todos os arquivos anexos?")) {
+        const attCol = collection(state.db, ...TEAM_BASE, "submissions", id, "attachments");
+        const attSnap = await getDocs(attCol);
+        for (const d of attSnap.docs) await deleteDoc(d.ref);
+        await deleteDoc(teamDoc("submissions", id));
+        showToast("Envio excluído.");
       }
 
       if (action === "edit-client") openClientModal(state.clients.find((c) => c.id === id));

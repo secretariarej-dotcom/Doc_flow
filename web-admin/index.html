@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=20261227" />
 </head>
 <body>
   <!-- Auth View -->
@@ -93,6 +93,10 @@
         <button class="nav-btn active" data-view="dashboard" type="button">
           <span>Visão Geral</span>
         </button>
+        <button class="nav-btn" data-view="submissions" type="button">
+          <span>Envios</span>
+          <span class="nav-count nav-count-alert" id="nav-count-submissions">0</span>
+        </button>
         <button class="nav-btn" data-view="proposals" type="button">
           <span>Propostas REJ</span>
           <span class="nav-count" id="nav-count-proposals">0</span>
@@ -135,6 +139,7 @@
       </header>
 
       <main class="content">
+        <div id="sync-error-banner" class="auth-error hidden" style="margin-bottom:16px;" role="alert"></div>
         <!-- Dashboard -->
         <section id="view-dashboard">
           <div class="kpi-grid">
@@ -158,6 +163,19 @@
               <div class="kpi-value" id="kpi-clients-count">0</div>
               <div class="kpi-meta">PF e PJ sincronizados</div>
             </div>
+            <div class="kpi-card" style="cursor:pointer;" data-goto="submissions">
+              <div class="kpi-label">Envios Recebidos</div>
+              <div class="kpi-value" id="kpi-submissions-count">0</div>
+              <div class="kpi-meta" id="kpi-submissions-pending">0 aguardando análise</div>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-bottom:18px;">
+            <div class="panel-header">
+              <h3>Últimos Envios Recebidos</h3>
+              <button class="btn btn-primary btn-sm" data-goto="submissions" type="button">Abrir Caixa de Envios</button>
+            </div>
+            <div class="table-wrap" id="dash-submissions-table"></div>
           </div>
 
           <div class="two-col-grid">
@@ -175,6 +193,24 @@
               </div>
               <div class="table-wrap" id="dash-forms-table"></div>
             </div>
+          </div>
+        </section>
+
+        <!-- Automated Submissions Inbox -->
+        <section id="view-submissions" class="hidden">
+          <div class="panel">
+            <div class="toolbar">
+              <input id="submission-search" class="search-input" type="text" placeholder="Buscar por cliente, CPF, imóvel, proposta ou corretor..." />
+              <select id="submission-status-filter" style="max-width:190px;">
+                <option value="TODOS">Todos os status</option>
+                <option value="ENVIADO">Enviado</option>
+                <option value="EM_ANALISE">Em análise</option>
+                <option value="APROVADO">Aprovado</option>
+                <option value="AJUSTES">Ajustes</option>
+              </select>
+            </div>
+            <div id="submissions-sync-info" style="padding:10px 20px;font-size:12px;color:#475569;border-bottom:1px solid #e2e8f0;background:#f8fafc;"></div>
+            <div class="table-wrap" id="submissions-table-wrap"></div>
           </div>
         </section>
 
@@ -296,6 +332,7 @@
   <!-- Mobile Bottom Nav -->
   <nav id="mobile-nav" class="mobile-nav hidden" aria-label="Navegação móvel">
     <button class="nav-btn active" data-view="dashboard" type="button">Início</button>
+    <button class="nav-btn" data-view="submissions" type="button">Envios</button>
     <button class="nav-btn" data-view="proposals" type="button">Propostas</button>
     <button class="nav-btn" data-view="forms" type="button">Fichas</button>
     <button class="nav-btn" data-view="clients" type="button">Clientes</button>
@@ -311,6 +348,6 @@
   <!-- Toast -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=20261227"></script>
 </body>
 </html>

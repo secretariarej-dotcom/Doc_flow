@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -102,6 +103,7 @@ fun ProposalsScreen(
     onOpenOcr: () -> Unit,
     isAdmin: Boolean = false,
     onConvertToForm: (CommercialProposal) -> Unit = {},
+    onSendToWebApp: (CommercialProposal) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -155,6 +157,7 @@ fun ProposalsScreen(
                 onCancel = { editingProposal = null },
                 onDelete = editingProposal!!.id.takeIf { it.isNotBlank() }?.let { { deleteCandidate = editingProposal } },
                 onConvertToForm = onConvertToForm,
+                onSendToWebApp = onSendToWebApp,
                 onNotify = onNotify,
                 modifier = Modifier.fillMaxSize()
             )
@@ -350,6 +353,7 @@ fun ProposalsScreen(
                                 onCancel = { editingProposal = null },
                                 onDelete = active.id.takeIf { it.isNotBlank() }?.let { { deleteCandidate = active } },
                                 onConvertToForm = onConvertToForm,
+                                onSendToWebApp = onSendToWebApp,
                                 onNotify = onNotify,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -389,6 +393,7 @@ private fun ProposalEditorPane(
     onCancel: () -> Unit,
     onDelete: (() -> Unit)?,
     onConvertToForm: (CommercialProposal) -> Unit,
+    onSendToWebApp: (CommercialProposal) -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -515,6 +520,12 @@ private fun ProposalEditorPane(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(proposalNumber, style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(
+                    onClick = { onSendToWebApp(buildSnapshot()) },
+                    modifier = Modifier.testTag("send_proposal_webapp_icon")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar proposta para o WebApp", tint = NavyPrimary)
                 }
                 IconButton(
                     onClick = {
@@ -965,6 +976,22 @@ private fun ProposalEditorPane(
                 Icon(Icons.Outlined.PictureAsPdf, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Gerar PDF da proposta (modelo REJ)")
+            }
+            Button(
+                onClick = {
+                    val snap = buildSnapshot()
+                    if (snap.clientName.isBlank()) {
+                        validationError = "Informe o nome do Proponente 01 antes de enviar."
+                        return@Button
+                    }
+                    onSendToWebApp(snap)
+                },
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("send_proposal_webapp_btn")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Enviar Proposta + Anexos para o WebApp")
             }
             Spacer(Modifier.height(16.dp))
         }

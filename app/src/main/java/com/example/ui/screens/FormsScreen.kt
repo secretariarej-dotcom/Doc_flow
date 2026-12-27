@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
@@ -101,6 +102,7 @@ fun FormsScreen(
     onOpenOcr: () -> Unit,
     isAdmin: Boolean = false,
     onConvertToProposal: (RegistrationForm) -> Unit = {},
+    onSendToWebApp: (RegistrationForm) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -143,6 +145,7 @@ fun FormsScreen(
                 onDelete = editingForm!!.id.takeIf { it.isNotBlank() }?.let { { deleteCandidate = editingForm } },
                 onOpenOcr = onOpenOcr,
                 onConvertToProposal = onConvertToProposal,
+                onSendToWebApp = onSendToWebApp,
                 onNotify = onNotify,
                 modifier = Modifier.fillMaxSize()
             )
@@ -326,6 +329,7 @@ fun FormsScreen(
                                 onDelete = active.id.takeIf { it.isNotBlank() }?.let { { deleteCandidate = active } },
                                 onOpenOcr = onOpenOcr,
                                 onConvertToProposal = onConvertToProposal,
+                                onSendToWebApp = onSendToWebApp,
                                 onNotify = onNotify,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -360,6 +364,7 @@ private fun FormEditorPane(
     onDelete: (() -> Unit)?,
     onOpenOcr: () -> Unit,
     onConvertToProposal: (RegistrationForm) -> Unit,
+    onSendToWebApp: (RegistrationForm) -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -467,6 +472,12 @@ private fun FormEditorPane(
                     modifier = Modifier.testTag("export_form_pdf_button")
                 ) {
                     Icon(Icons.Outlined.PictureAsPdf, "Gerar PDF (2 págs)", tint = MaterialTheme.colorScheme.primary)
+                }
+                IconButton(
+                    onClick = { onSendToWebApp(buildSnapshot()) },
+                    modifier = Modifier.testTag("send_form_webapp_icon")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, "Enviar ficha para o WebApp", tint = NavyPrimary)
                 }
                 IconButton(
                     onClick = {
@@ -741,23 +752,45 @@ private fun FormEditorPane(
         }
 
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).height(48.dp)) { Text("Cancelar") }
-                Button(
-                    onClick = {
-                        val snap = buildSnapshot()
-                        if (snap.fullNameOrCompany.isBlank()) {
-                            validationError = "Informe o nome completo do 1º Proponente."
-                            activeTab = 0
-                            return@Button
-                        }
-                        onSave(snap)
-                    },
-                    modifier = Modifier.weight(1.4f).height(48.dp).testTag("save_form_button")
-                ) {
-                    Icon(Icons.Outlined.Save, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Salvar ficha")
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onCancel,
+                        modifier = Modifier.weight(0.8f).height(48.dp)
+                    ) { Text("Voltar") }
+                    Button(
+                        onClick = {
+                            val snap = buildSnapshot()
+                            if (snap.fullNameOrCompany.isBlank()) {
+                                validationError = "Informe o nome completo do 1º Proponente."
+                                activeTab = 0
+                                return@Button
+                            }
+                            onSave(snap)
+                        },
+                        modifier = Modifier.weight(1.1f).height(48.dp).testTag("save_form_button")
+                    ) {
+                        Icon(Icons.Outlined.Save, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Salvar", maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            val snap = buildSnapshot()
+                            if (snap.fullNameOrCompany.isBlank()) {
+                                validationError = "Informe o nome completo do 1º Proponente."
+                                activeTab = 0
+                                return@Button
+                            }
+                            onSendToWebApp(snap)
+                        },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                        modifier = Modifier.weight(1.15f).height(48.dp).testTag("send_form_webapp_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Enviar", maxLines = 1)
+                    }
                 }
             }
         }

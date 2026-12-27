@@ -4,12 +4,14 @@ import android.content.Context
 import com.example.R
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
+import com.example.core.PreparedAttachmentChunk
 import com.example.data.model.AccessRequest
 import com.example.data.model.ClientRecord
 import com.example.data.model.CommercialProposal
 import com.example.data.model.ExternalDbConfig
 import com.example.data.model.OcrScanRecord
 import com.example.data.model.RegistrationForm
+import com.example.data.model.SubmissionPackage
 import com.example.data.model.TeamInvite
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -114,6 +116,9 @@ class DocFlowRepository(
 
     fun observeForms(userId: String, isAdmin: Boolean): Flow<List<RegistrationForm>> =
         observeTeamCollection("registrationForms", RegistrationForm::class.java, userId, isAdmin)
+
+    fun observeSubmissions(userId: String, isAdmin: Boolean): Flow<List<SubmissionPackage>> =
+        observeTeamCollection("submissions", SubmissionPackage::class.java, userId, isAdmin)
 
     fun observeOcrHistory(userId: String): Flow<List<OcrScanRecord>> =
         observeUserCollection("ocrHistory", OcrScanRecord::class.java, userId)
@@ -634,6 +639,162 @@ class DocFlowRepository(
             val docRef = teamRoot().collection("registrationForms").document(formId)
             path = docRef.path
             docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- AUTOMATED SUBMISSIONS (Dossiês enviados ao WebApp) ---
+
+    suspend fun createSubmissionPackage(
+        title: String,
+        clientName: String,
+        clientDocument: String,
+        enterprise: String,
+        unit: String,
+        totalValue: Double,
+        proposalId: String,
+        proposalNumber: String,
+        formId: String,
+        hasProposal: Boolean,
+        hasForm: Boolean,
+        attachmentCount: Int,
+        brokerName: String,
+        notes: String,
+        chunks: List<PreparedAttachmentChunk>,
+        onProgress: (String) -> Unit = {}
+    ): Result<String> {
+        var path = "teams/$TEAM_ID/submissions"
+        return try {
+            val uid = requireUserId()
+            val safeClient = clientName.trim().take(160).ifBlank { "Cliente sem nome" }
+            val safeTitle = title.trim().take(200).ifBlank { "Dossiê — $safeClient" }
+            val subRef = teamRoot().collection("submissions").document()
+            path = subRef.path
+
+            val payload = mapOf<String, Any?>(
+                "userId" to uid,
+                "status" to "ENVIADO",
+                "title" to safeTitle,
+                "clientName" to safeClient,
+                "clientDocument" to clientDocument.trim().take(32).ifEmpty { null },
+                "enterprise" to enterprise.trim().take(160).ifEmpty { null },
+                "unit" to unit.trim().take(60).ifEmpty { null },
+                "totalValue" to totalValue.coerceIn(0.0, 1_000_000_000.0),
+                "proposalId" to proposalId.trim().take(128).ifEmpty { null },
+                "proposalNumber" to proposalNumber.trim().take(40).ifEmpty { null },
+                "formId" to formId.trim().take(128).ifEmpty { null },
+                "hasProposal" to hasProposal,
+                "hasForm" to hasForm,
+                "attachmentCount" to attachmentCount.coerceIn(0, 30),
+                "brokerName" to brokerName.trim().take(120).ifEmpty { null },
+                "createdByEmail" to currentEmailLower().take(160),
+                "createdByName" to currentDisplayName().take(120),
+                "notes" to notes.trim().take(2000).ifEmpty { null },
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+                "sentAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            onProgress("Criando envio no WebApp...")
+            subRef.set(payload).await()
+
+            val attCol = subRef.collection("attachments")
+            val uploadedRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            try {
+                chunks.forEachIndexed { idx, chunk ->
+                    onProgress("Enviando arquivo ${idx + 1} de ${chunks.size}: ${chunk.fileName}...")
+                    val attDoc = attCol.document()
+                    val attPayload = mapOf<String, Any>(
+                        "userId" to uid,
+                        "submissionId" to subRef.id,
+                        "fileName" to chunk.fileName.take(160),
+                        "mimeType" to chunk.mimeType,
+                        "category" to chunk.category,
+                        "originalSizeBytes" to chunk.originalSizeBytes,
+                        "chunkIndex" to chunk.chunkIndex,
+                        "chunkCount" to chunk.chunkCount,
+                        "dataBase64" to chunk.dataBase64,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                    attDoc.set(attPayload).await()
+                    uploadedRefs += attDoc
+                }
+            } catch (uploadError: Exception) {
+                uploadedRefs.forEach { ref -> runCatching { ref.delete().await() } }
+                runCatching { subRef.delete().await() }
+                throw uploadError
+            }
+
+            if (proposalId.isNotBlank()) {
+                runCatching {
+                    teamRoot().collection("proposals").document(proposalId).update(
+                        mapOf(
+                            "status" to "ENVIADA",
+                            "syncStatus" to "SYNCED",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            if (formId.isNotBlank()) {
+                runCatching {
+                    teamRoot().collection("registrationForms").document(formId).update(
+                        mapOf(
+                            "status" to "EM_ANALISE",
+                            "syncStatus" to "SYNCED",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            Result.success(subRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSubmissionStatus(submissionId: String, status: String): Result<Unit> {
+        val path = "teams/$TEAM_ID/submissions/$submissionId"
+        return try {
+            requireUserId()
+            require(submissionId.isNotBlank())
+            require(status in listOf("ENVIADO", "EM_ANALISE", "APROVADO", "AJUSTES"))
+            teamRoot().collection("submissions").document(submissionId).update(
+                mapOf(
+                    "status" to status,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSubmission(submissionId: String): Result<Unit> {
+        val path = "teams/$TEAM_ID/submissions/$submissionId"
+        return try {
+            requireUserId()
+            require(submissionId.isNotBlank())
+            val subRef = teamRoot().collection("submissions").document(submissionId)
+            val attSnap = subRef.collection("attachments").get().await()
+            for (doc in attSnap.documents) {
+                doc.reference.delete().await()
+            }
+            subRef.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

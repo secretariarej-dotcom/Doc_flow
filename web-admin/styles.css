@@ -484,10 +484,95 @@ tbody tr:hover {
 }
 
 .pill-rascunho, .pill-pendente { background: var(--amber-soft); color: #92400e; }
-.pill-enviada, .pill-em_analise { background: var(--cerulean-soft); color: #075985; }
-.pill-aprovada { background: var(--emerald-soft); color: #065f46; }
+.pill-enviada, .pill-enviado, .pill-em_analise { background: var(--cerulean-soft); color: #075985; }
+.pill-aprovada, .pill-aprovado { background: var(--emerald-soft); color: #065f46; }
 .pill-recusada, .pill-ajustes { background: var(--rose-soft); color: #991b1b; }
 .pill-neutral { background: #e2e8f0; color: var(--navy); }
+
+.nav-count-alert.has-items {
+  background: var(--amber);
+  color: #fff;
+  font-weight: 700;
+}
+
+.pkg-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pkg-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: var(--navy);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.pkg-tag-pdf {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.att-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.att-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.att-thumb {
+  width: 100%;
+  height: 130px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+
+.att-pdf-icon {
+  height: 76px;
+  border-radius: 8px;
+  background: #eff6ff;
+  border: 1px dashed #93c5fd;
+  display: grid;
+  place-items: center;
+  color: #1d4ed8;
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+}
+
+.att-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--navy);
+  word-break: break-word;
+}
+
+.att-meta {
+  font-size: 11px;
+  color: var(--text-subtle);
+}
+
+.att-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+}
 
 /* Buttons & Inputs */
 .btn {

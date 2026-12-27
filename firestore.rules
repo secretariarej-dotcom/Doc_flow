@@ -320,6 +320,65 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['personType', 'clientId', 'fullNameOrCompany', 'cpfOrCnpj', 'rgOrIe', 'birthOrFoundingDate', 'nationalityOrSegment', 'maritalStatusOrTaxRegime', 'professionOrLegalNature', 'email', 'phone', 'secondaryPhone', 'fullAddress', 'zipCode', 'cityState', 'monthlyIncomeOrRevenue', 'creditLimitRequested', 'bankName', 'bankAgency', 'bankAccount', 'pixKey', 'commercialRef1', 'commercialRef2', 'observations', 'howFoundEnterprise', 'purchaseGoal', 'purchaseGoalOther', 'attachedDocs', 'enterprise', 'tower', 'unit', 'salesCompany', 'brokerName', 'brokerPhone', 'managerName', 'managerPhone', 'buyer1', 'buyer2', 'attorney', 'creditAnalysis', 'signatureDateText', 'signatureBuyer1Base64', 'signatureBuyer2Base64', 'status', 'externalId', 'syncStatus', 'createdByEmail', 'createdByName', 'updatedAt']);
         allow delete: if isValidId(formId) && (isAdmin() || (isTeamMember() && existing().userId == request.auth.uid));
       }
+
+      match /submissions/{subId} {
+        allow list: if isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid);
+        allow get: if isValidId(subId) && (isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid));
+        allow create: if isTeamMember() && isValidId(subId) &&
+          request.resource.data.keys().hasAll(['userId', 'status', 'title', 'clientName', 'hasProposal', 'hasForm', 'attachmentCount', 'createdAt', 'updatedAt']) &&
+          request.resource.data.keys().hasOnly(['userId', 'status', 'title', 'clientName', 'clientDocument', 'enterprise', 'unit', 'totalValue', 'proposalId', 'proposalNumber', 'formId', 'hasProposal', 'hasForm', 'attachmentCount', 'brokerName', 'createdByEmail', 'createdByName', 'notes', 'createdAt', 'updatedAt', 'sentAt']) &&
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.status == 'ENVIADO' &&
+          request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 200 &&
+          request.resource.data.clientName is string && request.resource.data.clientName.size() >= 1 && request.resource.data.clientName.size() <= 160 &&
+          request.resource.data.hasProposal is bool &&
+          request.resource.data.hasForm is bool &&
+          request.resource.data.attachmentCount is int && request.resource.data.attachmentCount >= 0 && request.resource.data.attachmentCount <= 30 &&
+          isOptionalString(request.resource.data, 'clientDocument', 32) &&
+          isOptionalString(request.resource.data, 'enterprise', 160) &&
+          isOptionalString(request.resource.data, 'unit', 60) &&
+          (!('totalValue' in request.resource.data) || (request.resource.data.totalValue is number && request.resource.data.totalValue >= 0 && request.resource.data.totalValue <= 1000000000)) &&
+          isOptionalString(request.resource.data, 'proposalId', 128) &&
+          isOptionalString(request.resource.data, 'proposalNumber', 40) &&
+          isOptionalString(request.resource.data, 'formId', 128) &&
+          isOptionalString(request.resource.data, 'brokerName', 120) &&
+          isOptionalString(request.resource.data, 'createdByEmail', 160) &&
+          isOptionalString(request.resource.data, 'createdByName', 120) &&
+          isOptionalString(request.resource.data, 'notes', 2000) &&
+          request.resource.data.createdAt is timestamp && request.resource.data.createdAt <= request.time &&
+          request.resource.data.updatedAt is timestamp && request.resource.data.updatedAt <= request.time &&
+          (!('sentAt' in request.resource.data) || (request.resource.data.sentAt is timestamp && request.resource.data.sentAt <= request.time));
+        allow update: if isValidId(subId) &&
+          (isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid && request.resource.data.status == resource.data.status)) &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.status in ['ENVIADO', 'EM_ANALISE', 'APROVADO', 'AJUSTES'] &&
+          request.resource.data.attachmentCount is int && request.resource.data.attachmentCount >= 0 && request.resource.data.attachmentCount <= 30 &&
+          isOptionalString(request.resource.data, 'notes', 2000) &&
+          request.resource.data.updatedAt is timestamp && request.resource.data.updatedAt <= request.time &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'notes', 'attachmentCount', 'updatedAt']);
+        allow delete: if isValidId(subId) && (isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid));
+
+        match /attachments/{attId} {
+          allow list: if isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid);
+          allow get: if isValidId(subId) && isValidId(attId) && (isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid));
+          allow create: if isTeamMember() && isValidId(subId) && isValidId(attId) &&
+            request.resource.data.keys().hasAll(['userId', 'submissionId', 'fileName', 'mimeType', 'category', 'originalSizeBytes', 'chunkIndex', 'chunkCount', 'dataBase64', 'createdAt']) &&
+            request.resource.data.keys().hasOnly(['userId', 'submissionId', 'fileName', 'mimeType', 'category', 'originalSizeBytes', 'chunkIndex', 'chunkCount', 'dataBase64', 'createdAt']) &&
+            request.resource.data.userId == request.auth.uid &&
+            request.resource.data.submissionId == subId &&
+            request.resource.data.fileName is string && request.resource.data.fileName.size() >= 1 && request.resource.data.fileName.size() <= 160 &&
+            request.resource.data.mimeType in ['image/jpeg', 'image/png', 'application/pdf'] &&
+            request.resource.data.category in ['PROPOSTA_PDF', 'FICHA_PDF', 'RG_CNH', 'CPF', 'COMPROVANTE_RESIDENCIA', 'COMPROVANTE_RENDA', 'DOC_ANEXO', 'OUTRO'] &&
+            request.resource.data.originalSizeBytes is int && request.resource.data.originalSizeBytes >= 1 && request.resource.data.originalSizeBytes <= 6000000 &&
+            request.resource.data.chunkIndex is int && request.resource.data.chunkIndex >= 0 && request.resource.data.chunkIndex < 20 &&
+            request.resource.data.chunkCount is int && request.resource.data.chunkCount >= 1 && request.resource.data.chunkCount <= 20 &&
+            request.resource.data.dataBase64 is string && request.resource.data.dataBase64.size() >= 1 && request.resource.data.dataBase64.size() <= 600000 &&
+            request.resource.data.createdAt is timestamp && request.resource.data.createdAt <= request.time;
+          allow update: if false;
+          allow delete: if isValidId(subId) && isValidId(attId) && (isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid));
+        }
+      }
     }
 
     // --- PRIVATE PER-USER COLLECTIONS (OCR History, Integrations & Legacy Migration) ---

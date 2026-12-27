@@ -441,3 +441,107 @@ test("Private per-user ocrHistory and integrations remain strictly owner-only", 
     updatedAt: ts,
   }));
 });
+
+test("Automated dossier submissions & chunked attachments enforce RBAC and size limits", async () => {
+  await seedInvite(BROKER1_EMAIL, "Ana Paula", true);
+  await seedInvite(BROKER2_EMAIL, "Lucas", true);
+
+  const anaDb = verifiedCtx(BROKER1_UID, BROKER1_EMAIL);
+  const lucasDb = verifiedCtx(BROKER2_UID, BROKER2_EMAIL);
+  const adminDb = verifiedCtx(ADMIN_UID, ADMIN_EMAIL);
+  const outsiderDb = verifiedCtx(OUTSIDER_UID, OUTSIDER_EMAIL);
+  const ts = new Date(Date.now() - 4000);
+
+  const subRef = anaDb.doc(`${TEAM_PATH}/submissions/sub_ana_1`);
+  const validSub = {
+    userId: BROKER1_UID,
+    status: "ENVIADO",
+    title: "Proposta + Ficha + 1 anexo(s) — Carlos Eduardo Souza",
+    clientName: "Carlos Eduardo Souza",
+    clientDocument: "123.456.789-00",
+    enterprise: "Residencial Horizonte",
+    unit: "402",
+    totalValue: 350000,
+    proposalId: "p_1",
+    proposalNumber: "PROP-2026-001",
+    formId: "f_1",
+    hasProposal: true,
+    hasForm: true,
+    attachmentCount: 3,
+    brokerName: "Ana Paula",
+    createdByEmail: BROKER1_EMAIL,
+    createdByName: "Ana Paula",
+    notes: "Documentação completa para análise.",
+    createdAt: ts,
+    updatedAt: ts,
+    sentAt: ts,
+  };
+
+  // Uninvited user blocked
+  await assertFails(outsiderDb.collection(`${TEAM_PATH}/submissions`).get());
+  await assertFails(outsiderDb.doc(`${TEAM_PATH}/submissions/sub_out`).set({ ...validSub, userId: OUTSIDER_UID }));
+
+  // Broker cannot create submission with pre-approved status
+  await assertFails(anaDb.doc(`${TEAM_PATH}/submissions/sub_bad_status`).set({ ...validSub, status: "APROVADO" }));
+
+  // Broker creates own ENVIADO submission + valid PDF attachment chunk
+  await assertSucceeds(subRef.set(validSub));
+  const attRef = subRef.collection("attachments").doc("att_pdf_0");
+  await assertSucceeds(attRef.set({
+    userId: BROKER1_UID,
+    submissionId: "sub_ana_1",
+    fileName: "ficha_rej_carlos.pdf",
+    mimeType: "application/pdf",
+    category: "FICHA_PDF",
+    originalSizeBytes: 120000,
+    chunkIndex: 0,
+    chunkCount: 1,
+    dataBase64: "JVBERi0xLjQK" + "A".repeat(4000),
+    createdAt: ts,
+  }));
+
+  // Reject oversized Base64 chunk (> 600,000 chars) and unsafe MIME type
+  await assertFails(subRef.collection("attachments").doc("att_huge").set({
+    userId: BROKER1_UID,
+    submissionId: "sub_ana_1",
+    fileName: "gigante.pdf",
+    mimeType: "application/pdf",
+    category: "DOC_ANEXO",
+    originalSizeBytes: 500000,
+    chunkIndex: 0,
+    chunkCount: 1,
+    dataBase64: "A".repeat(600001),
+    createdAt: ts,
+  }));
+  await assertFails(subRef.collection("attachments").doc("att_html").set({
+    userId: BROKER1_UID,
+    submissionId: "sub_ana_1",
+    fileName: "bad.html",
+    mimeType: "text/html",
+    category: "DOC_ANEXO",
+    originalSizeBytes: 500,
+    chunkIndex: 0,
+    chunkCount: 1,
+    dataBase64: "PHNjcmlwdD4=",
+    createdAt: ts,
+  }));
+
+  // Broker cannot approve own submission
+  await assertFails(subRef.update({ status: "APROVADO", updatedAt: new Date(Date.now() - 500) }));
+
+  // Peer broker cannot read or delete Ana's submission or attachments
+  await assertFails(lucasDb.doc(`${TEAM_PATH}/submissions/sub_ana_1`).get());
+  await assertFails(lucasDb.doc(`${TEAM_PATH}/submissions/sub_ana_1/attachments/att_pdf_0`).get());
+  await assertFails(lucasDb.doc(`${TEAM_PATH}/submissions/sub_ana_1`).delete());
+
+  // Admin can list submissions, read attachments, update status to APROVADO, and delete
+  await assertSucceeds(adminDb.collection(`${TEAM_PATH}/submissions`).get());
+  await assertSucceeds(adminDb.collection(`${TEAM_PATH}/submissions/sub_ana_1/attachments`).get());
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/submissions/sub_ana_1`).update({
+    status: "APROVADO",
+    updatedAt: new Date(Date.now() - 500),
+  }));
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/submissions/sub_ana_1/attachments/att_pdf_0`).delete());
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/submissions/sub_ana_1`).delete());
+});
+

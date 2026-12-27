@@ -738,6 +738,80 @@ data class AccessRequest(
 
 @Keep
 @IgnoreExtraProperties
+data class SubmissionPackage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val status: String = "ENVIADO", // ENVIADO / EM_ANALISE / APROVADO / AJUSTES
+    val title: String = "",
+    val clientName: String = "",
+    val clientDocument: String = "",
+    val enterprise: String = "",
+    val unit: String = "",
+    val totalValue: Double = 0.0,
+    val proposalId: String = "",
+    val proposalNumber: String = "",
+    val formId: String = "",
+    val hasProposal: Boolean = false,
+    val hasForm: Boolean = false,
+    val attachmentCount: Long = 0L,
+    val brokerName: String = "",
+    val createdByEmail: String = "",
+    val createdByName: String = "",
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @ServerTimestamp val sentAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SubmissionAttachment(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val submissionId: String = "",
+    val fileName: String = "",
+    val mimeType: String = "application/pdf",
+    val category: String = "DOC_ANEXO",
+    val originalSizeBytes: Long = 0L,
+    val chunkIndex: Long = 0L,
+    val chunkCount: Long = 1L,
+    val dataBase64: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+data class LocalAttachmentDraft(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val uriString: String,
+    val fileName: String,
+    val mimeType: String,
+    val category: String = "DOC_ANEXO",
+    val sizeBytes: Long = 0L
+)
+
+object AttachmentCategories {
+    val options: List<Pair<String, String>> = listOf(
+        "DOC_ANEXO" to "Doc. Anexo",
+        "RG_CNH" to "RG / CNH",
+        "CPF" to "CPF",
+        "COMPROVANTE_RESIDENCIA" to "Comp. Residência",
+        "COMPROVANTE_RENDA" to "Comp. Renda",
+        "OUTRO" to "Outro"
+    )
+
+    fun labelFor(code: String): String = when (code) {
+        "PROPOSTA_PDF" -> "Proposta PDF"
+        "FICHA_PDF" -> "Ficha Cadastral PDF"
+        "RG_CNH" -> "RG / CNH"
+        "CPF" -> "CPF"
+        "COMPROVANTE_RESIDENCIA" -> "Comp. Residência"
+        "COMPROVANTE_RENDA" -> "Comp. Renda"
+        "DOC_ANEXO" -> "Doc. Anexo"
+        else -> "Outro"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class OcrScanRecord(
     @DocumentId val id: String = "",
     val userId: String = "",

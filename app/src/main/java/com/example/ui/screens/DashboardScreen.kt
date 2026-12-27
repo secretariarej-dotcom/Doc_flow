@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Assignment
@@ -57,6 +58,7 @@ import com.example.data.model.ClientRecord
 import com.example.data.model.CommercialProposal
 import com.example.data.model.ExternalDbConfig
 import com.example.data.model.RegistrationForm
+import com.example.data.model.SubmissionPackage
 import com.example.ui.components.FormStatusPill
 import com.example.ui.components.ProposalStatusPill
 import com.example.ui.components.SourcePill
@@ -76,6 +78,7 @@ fun DashboardScreen(
     clients: List<ClientRecord>,
     proposals: List<CommercialProposal>,
     forms: List<RegistrationForm>,
+    submissions: List<SubmissionPackage> = emptyList(),
     ocrCount: Int,
     integrations: List<ExternalDbConfig>,
     onOpenOcr: () -> Unit,
@@ -86,6 +89,7 @@ fun DashboardScreen(
     onOpenForms: () -> Unit,
     onNewForm: () -> Unit,
     onOpenIntegrations: () -> Unit,
+    onOpenSendSheet: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val totalApproved = proposals
@@ -261,6 +265,67 @@ fun DashboardScreen(
                                     QuickActionButton("Integrar DB", Icons.Outlined.CloudSync, onOpenIntegrations, Modifier.weight(1f))
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Direct Send to WebApp Card
+            item {
+                val pendingSent = submissions.count { it.status == "ENVIADO" || it.status == "EM_ANALISE" }
+                Surface(
+                    color = CeruleanSoft.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, CeruleanAccent.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenSendSheet)
+                        .testTag("dashboard_send_webapp_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            color = NavyPrimary,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Enviar documentos para o WebApp",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = NavyPrimary
+                            )
+                            Text(
+                                text = if (submissions.isEmpty()) {
+                                    "Envie Proposta, Ficha Cadastral e anexos em 1 toque."
+                                } else {
+                                    "${submissions.size} envio(s) registrado(s) • $pendingSent em análise"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2
+                            )
+                        }
+                        Button(
+                            onClick = onOpenSendSheet,
+                            colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.height(48.dp).testTag("dashboard_send_webapp_btn")
+                        ) {
+                            Text("Enviar")
                         }
                     }
                 }

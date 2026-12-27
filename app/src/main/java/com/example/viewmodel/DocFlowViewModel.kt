@@ -6,14 +6,19 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AttachmentProcessor
+import com.example.core.PdfFormExporter
+import com.example.core.PreparedAttachmentChunk
 import com.example.core.UiState
 import com.example.data.model.AccessRequest
 import com.example.data.model.ClientRecord
 import com.example.data.model.CommercialProposal
 import com.example.data.model.ExternalDbConfig
+import com.example.data.model.LocalAttachmentDraft
 import com.example.data.model.OcrExtractionDraft
 import com.example.data.model.OcrScanRecord
 import com.example.data.model.RegistrationForm
+import com.example.data.model.SubmissionPackage
 import com.example.data.model.TeamInvite
 import com.example.data.remote.ExternalDbSyncService
 import com.example.data.remote.MAX_OCR_PAGES
@@ -23,6 +28,7 @@ import com.example.data.repository.DocFlowRepository
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,6 +40,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface OcrProcessState {
     data object Idle : OcrProcessState
@@ -59,6 +66,18 @@ data class QueuedOcrPage(
     val uri: Uri,
     val label: String,
     val isPdf: Boolean
+)
+
+data class SendDossierProgress(
+    val isSending: Boolean = false,
+    val progressText: String = "",
+    val lastError: String? = null
+)
+
+data class SendSheetRequest(
+    val initialProposal: CommercialProposal? = null,
+    val initialForm: RegistrationForm? = null,
+    val initialAttachments: List<LocalAttachmentDraft> = emptyList()
 )
 
 class DocFlowViewModel(
@@ -124,6 +143,11 @@ class DocFlowViewModel(
             .map { list -> list.sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) } }
             .toUiState("fichas cadastrais")
 
+    val submissionsState: StateFlow<UiState<List<SubmissionPackage>>> =
+        repository.observeSubmissions(currentUserId, isAdmin)
+            .map { list -> list.sortedByDescending { it.sentAt ?: it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) } }
+            .toUiState("envios")
+
     val ocrHistoryState: StateFlow<UiState<List<OcrScanRecord>>> =
         repository.observeOcrHistory(currentUserId)
             .map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
@@ -175,6 +199,12 @@ class DocFlowViewModel(
     private val _pendingFormDraft = MutableStateFlow<RegistrationForm?>(null)
     val pendingFormDraft: StateFlow<RegistrationForm?> = _pendingFormDraft.asStateFlow()
 
+    private val _sendProgress = MutableStateFlow(SendDossierProgress())
+    val sendProgress: StateFlow<SendDossierProgress> = _sendProgress.asStateFlow()
+
+    private val _sendSheetRequest = MutableStateFlow<SendSheetRequest?>(null)
+    val sendSheetRequest: StateFlow<SendSheetRequest?> = _sendSheetRequest.asStateFlow()
+
     fun notifyUser(message: String) { _toastMessage.value = message }
     fun consumeToast() { _toastMessage.value = null }
     fun clearSyncFeedback() { _syncFeedback.value = SyncFeedback() }
@@ -184,6 +214,26 @@ class DocFlowViewModel(
     fun consumeProposalDraft(): CommercialProposal? = _pendingProposalDraft.value.also { _pendingProposalDraft.value = null }
     fun queueFormDraft(draft: RegistrationForm) { _pendingFormDraft.value = draft }
     fun consumeFormDraft(): RegistrationForm? = _pendingFormDraft.value.also { _pendingFormDraft.value = null }
+
+    fun openSendSheet(
+        proposal: CommercialProposal? = null,
+        form: RegistrationForm? = null,
+        includeQueuedOcr: Boolean = false
+    ) {
+        _sendProgress.value = SendDossierProgress()
+        _sendSheetRequest.value = SendSheetRequest(
+            initialProposal = proposal,
+            initialForm = form,
+            initialAttachments = emptyList()
+        )
+    }
+
+    fun closeSendSheet() {
+        if (!_sendProgress.value.isSending) {
+            _sendSheetRequest.value = null
+            _sendProgress.value = SendDossierProgress()
+        }
+    }
 
     // --- TEAM ACCESS & ADMIN ---
 
@@ -431,6 +481,179 @@ class DocFlowViewModel(
             repository.deleteForm(formId)
                 .onSuccess { _toastMessage.value = "Ficha cadastral excluída." }
                 .onFailure { err -> _toastMessage.value = err.message ?: "Erro ao excluir ficha." }
+        }
+    }
+
+    // --- AUTOMATED SUBMISSION TO WEBAPP ---
+
+    fun sendDossierPackage(
+        context: Context,
+        proposal: CommercialProposal?,
+        form: RegistrationForm?,
+        localAttachments: List<LocalAttachmentDraft>,
+        notes: String,
+        autoAttachPdfs: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (proposal == null && form == null && localAttachments.isEmpty()) {
+            _sendProgress.value = SendDossierProgress(lastError = "Selecione ao menos uma proposta, ficha ou documento anexo.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                _sendProgress.value = SendDossierProgress(isSending = true, progressText = "Preparando documentos...")
+
+                var savedProposal = proposal
+                if (proposal != null) {
+                    val hasName = proposal.proponent1.fullName.isNotBlank() || proposal.clientName.isNotBlank()
+                    if (!hasName) {
+                        _sendProgress.value = SendDossierProgress(lastError = "Preencha o nome do cliente na Proposta antes de enviar.")
+                        return@launch
+                    }
+                    _sendProgress.value = SendDossierProgress(isSending = true, progressText = "Salvando proposta comercial...")
+                    val savePropRes = repository.saveProposal(proposal)
+                    if (savePropRes.isFailure) {
+                        _sendProgress.value = SendDossierProgress(lastError = savePropRes.exceptionOrNull()?.message ?: "Erro ao salvar proposta.")
+                        return@launch
+                    }
+                    savedProposal = proposal.copy(id = savePropRes.getOrThrow())
+                }
+
+                var savedForm = form
+                if (form != null) {
+                    val hasName = form.buyer1.fullName.isNotBlank() || form.fullNameOrCompany.isNotBlank()
+                    if (!hasName) {
+                        _sendProgress.value = SendDossierProgress(lastError = "Preencha o nome do 1º proponente na Ficha antes de enviar.")
+                        return@launch
+                    }
+                    _sendProgress.value = SendDossierProgress(isSending = true, progressText = "Salvando ficha cadastral...")
+                    val saveFormRes = repository.saveForm(form)
+                    if (saveFormRes.isFailure) {
+                        _sendProgress.value = SendDossierProgress(lastError = saveFormRes.exceptionOrNull()?.message ?: "Erro ao salvar ficha.")
+                        return@launch
+                    }
+                    savedForm = form.copy(id = saveFormRes.getOrThrow())
+                }
+
+                val allChunks = mutableListOf<PreparedAttachmentChunk>()
+                var fileCount = 0
+
+                if (autoAttachPdfs && savedProposal != null) {
+                    _sendProgress.value = SendDossierProgress(isSending = true, progressText = "Gerando PDF da Proposta...")
+                    val (fileName, bytes) = withContext(Dispatchers.Default) {
+                        PdfFormExporter.generateProposalPdfBytes(context, savedProposal).getOrThrow()
+                    }
+                    allChunks += withContext(Dispatchers.Default) {
+                        AttachmentProcessor.chunkBytes(bytes, fileName, "application/pdf", "PROPOSTA_PDF")
+                    }
+                    fileCount++
+                }
+
+                if (autoAttachPdfs && savedForm != null) {
+                    _sendProgress.value = SendDossierProgress(isSending = true, progressText = "Gerando PDF da Ficha Cadastral...")
+                    val (fileName, bytes) = withContext(Dispatchers.Default) {
+                        PdfFormExporter.generateRegistrationFormPdfBytes(context, savedForm).getOrThrow()
+                    }
+                    allChunks += withContext(Dispatchers.Default) {
+                        AttachmentProcessor.chunkBytes(bytes, fileName, "application/pdf", "FICHA_PDF")
+                    }
+                    fileCount++
+                }
+
+                localAttachments.forEachIndexed { idx, draft ->
+                    _sendProgress.value = SendDossierProgress(
+                        isSending = true,
+                        progressText = "Processando anexo ${idx + 1}/${localAttachments.size}: ${draft.fileName}..."
+                    )
+                    val chunksRes = AttachmentProcessor.prepareFromUri(
+                        context = context,
+                        uri = Uri.parse(draft.uriString),
+                        fileName = draft.fileName,
+                        mimeType = draft.mimeType,
+                        category = draft.category
+                    )
+                    if (chunksRes.isFailure) {
+                        _sendProgress.value = SendDossierProgress(
+                            lastError = chunksRes.exceptionOrNull()?.message ?: "Erro ao processar ${draft.fileName}."
+                        )
+                        return@launch
+                    }
+                    allChunks += chunksRes.getOrThrow()
+                    fileCount++
+                }
+
+                val clientName = savedForm?.buyer1?.fullName?.ifBlank { savedForm.fullNameOrCompany }?.takeIf { it.isNotBlank() }
+                    ?: savedProposal?.proponent1?.fullName?.ifBlank { savedProposal.clientName }?.takeIf { it.isNotBlank() }
+                    ?: "Documentos Avulsos"
+                val clientDoc = savedForm?.buyer1?.cpf?.ifBlank { savedForm.cpfOrCnpj }?.takeIf { it.isNotBlank() }
+                    ?: savedProposal?.proponent1?.cpf?.ifBlank { savedProposal.clientDocument }?.takeIf { it.isNotBlank() }
+                    ?: ""
+                val enterprise = savedProposal?.enterprise?.takeIf { it.isNotBlank() }
+                    ?: savedForm?.enterprise?.takeIf { it.isNotBlank() }
+                    ?: ""
+                val unit = savedProposal?.unit?.takeIf { it.isNotBlank() }
+                    ?: savedForm?.unit?.takeIf { it.isNotBlank() }
+                    ?: ""
+                val brokerName = savedProposal?.broker1?.takeIf { it.isNotBlank() }
+                    ?: savedForm?.brokerName?.takeIf { it.isNotBlank() }
+                    ?: currentUserName
+                val parts = listOfNotNull(
+                    "Proposta".takeIf { savedProposal != null },
+                    "Ficha".takeIf { savedForm != null },
+                    "${localAttachments.size} anexo(s)".takeIf { localAttachments.isNotEmpty() }
+                )
+                val title = "${parts.joinToString(" + ")} — $clientName"
+
+                val createRes = repository.createSubmissionPackage(
+                    title = title,
+                    clientName = clientName,
+                    clientDocument = clientDoc,
+                    enterprise = enterprise,
+                    unit = unit,
+                    totalValue = savedProposal?.totalValue ?: 0.0,
+                    proposalId = savedProposal?.id.orEmpty(),
+                    proposalNumber = savedProposal?.proposalNumber.orEmpty(),
+                    formId = savedForm?.id.orEmpty(),
+                    hasProposal = savedProposal != null,
+                    hasForm = savedForm != null,
+                    attachmentCount = fileCount,
+                    brokerName = brokerName,
+                    notes = notes,
+                    chunks = allChunks,
+                    onProgress = { msg ->
+                        _sendProgress.value = SendDossierProgress(isSending = true, progressText = msg)
+                    }
+                )
+
+                createRes.onSuccess {
+                    _sendProgress.value = SendDossierProgress()
+                    _sendSheetRequest.value = null
+                    _toastMessage.value = "Enviado com sucesso para o WebApp! ($fileCount arquivo(s))"
+                    onSuccess()
+                }.onFailure { err ->
+                    _sendProgress.value = SendDossierProgress(lastError = err.message ?: "Erro ao enviar pacote ao WebApp.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _sendProgress.value = SendDossierProgress(lastError = e.localizedMessage ?: "Falha ao preparar o envio.")
+            }
+        }
+    }
+
+    fun updateSubmissionStatus(submissionId: String, status: String) {
+        viewModelScope.launch {
+            repository.updateSubmissionStatus(submissionId, status)
+                .onSuccess { _toastMessage.value = "Status do envio atualizado." }
+                .onFailure { err -> _toastMessage.value = err.message ?: "Erro ao atualizar envio." }
+        }
+    }
+
+    fun deleteSubmission(submissionId: String) {
+        viewModelScope.launch {
+            repository.deleteSubmission(submissionId)
+                .onSuccess { _toastMessage.value = "Envio excluído." }
+                .onFailure { err -> _toastMessage.value = err.message ?: "Erro ao excluir envio." }
         }
     }
 
