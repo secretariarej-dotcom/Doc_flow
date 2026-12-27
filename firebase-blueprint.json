@@ -189,6 +189,118 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
       },
       "required": ["userId", "name", "providerType", "baseUrl", "clientsEndpoint", "proposalsEndpoint", "formsEndpoint", "autoSyncEnabled", "createdAt", "updatedAt"]
+    },
+    "CommissionRecord": {
+      "title": "CommissionRecord",
+      "description": "Registro de comissão e rateio entre corretor, gerente e imobiliária.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "proposalId": { "type": "string" },
+        "proposalNumber": { "type": "string" },
+        "clientName": { "type": "string" },
+        "enterprise": { "type": "string" },
+        "unit": { "type": "string" },
+        "saleValue": { "type": "number" },
+        "commissionPercent": { "type": "number" },
+        "commissionValue": { "type": "number" },
+        "brokerName": { "type": "string" },
+        "brokerShare": { "type": "number" },
+        "managerName": { "type": "string" },
+        "managerShare": { "type": "number" },
+        "agencyShare": { "type": "number" },
+        "expectedPayDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDENTE", "FATURADA", "PAGA", "CANCELADA"] },
+        "notes": { "type": "string" },
+        "createdByEmail": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "clientName", "saleValue", "commissionPercent", "commissionValue", "status", "createdAt", "updatedAt"]
+    },
+    "ContractRecord": {
+      "title": "ContractRecord",
+      "description": "Controle de contratos (CCV, financiamento, permuta, distrato, aditivo).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "proposalId": { "type": "string" },
+        "proposalNumber": { "type": "string" },
+        "formId": { "type": "string" },
+        "contractNumber": { "type": "string" },
+        "contractType": { "type": "string", "enum": ["CCV", "FINANCIAMENTO", "PERMUTA", "DISTRATO", "ADITIVO"] },
+        "clientName": { "type": "string" },
+        "clientDocument": { "type": "string" },
+        "enterprise": { "type": "string" },
+        "unit": { "type": "string" },
+        "contractValue": { "type": "number" },
+        "brokerName": { "type": "string" },
+        "signedDate": { "type": "string" },
+        "registryDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["MINUTA", "EM_CONFERENCIA", "ASSINADO", "REGISTRADO", "CANCELADO"] },
+        "notes": { "type": "string" },
+        "createdByEmail": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "contractNumber", "contractType", "clientName", "contractValue", "status", "createdAt", "updatedAt"]
+    },
+    "WeboPayRecord": {
+      "title": "WeboPayRecord",
+      "description": "Controle operacional de cobranças e links de pagamento WeboPay.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "proposalId": { "type": "string" },
+        "proposalNumber": { "type": "string" },
+        "contractId": { "type": "string" },
+        "referenceCode": { "type": "string" },
+        "chargeType": { "type": "string", "enum": ["SINAL", "COMISSAO", "ATO", "MENSALIDADE", "INTERMEDIARIA", "REPASSE"] },
+        "payerName": { "type": "string" },
+        "payerDocument": { "type": "string" },
+        "payerEmail": { "type": "string" },
+        "payerPhone": { "type": "string" },
+        "amount": { "type": "number" },
+        "dueDate": { "type": "string" },
+        "paidDate": { "type": "string" },
+        "paymentLink": { "type": "string" },
+        "status": { "type": "string", "enum": ["AGUARDANDO", "LINK_ENVIADO", "PAGO", "VENCIDO", "ESTORNADO"] },
+        "notes": { "type": "string" },
+        "createdByEmail": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "referenceCode", "chargeType", "payerName", "amount", "status", "createdAt", "updatedAt"]
+    },
+    "SignatureRequest": {
+      "title": "SignatureRequest",
+      "description": "Solicitações de assinatura digital ou presencial com captura PNG Base64 opcional.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "documentType": { "type": "string", "enum": ["PROPOSTA", "FICHA_CADASTRAL", "CONTRATO", "DISTRATO", "ADITIVO", "OUTRO"] },
+        "documentId": { "type": "string" },
+        "documentTitle": { "type": "string" },
+        "signerName": { "type": "string" },
+        "signerDocument": { "type": "string" },
+        "signerEmail": { "type": "string" },
+        "signerPhone": { "type": "string" },
+        "channel": { "type": "string", "enum": ["APP_TELA", "WHATSAPP", "EMAIL", "PRESENCIAL", "CLICKSIGN", "DOCUSIGN"] },
+        "externalUrl": { "type": "string" },
+        "signatureBase64": { "type": "string" },
+        "sentDate": { "type": "string" },
+        "signedDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDENTE", "ENVIADO", "ASSINADO", "RECUSADO"] },
+        "notes": { "type": "string" },
+        "createdByEmail": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "documentType", "documentTitle", "signerName", "channel", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -211,6 +323,22 @@
     "/teams/rej-imoveis/registrationForms/{formId}": {
       "schema": { "$ref": "RegistrationForm" },
       "description": "Fichas cadastrais Plano&Plano da equipe."
+    },
+    "/teams/rej-imoveis/commissions/{commissionId}": {
+      "schema": { "$ref": "CommissionRecord" },
+      "description": "Comissões e rateios da Secretaria de Vendas."
+    },
+    "/teams/rej-imoveis/contracts/{contractId}": {
+      "schema": { "$ref": "ContractRecord" },
+      "description": "Contratos imobiliários da Secretaria de Vendas."
+    },
+    "/teams/rej-imoveis/webopayRecords/{recordId}": {
+      "schema": { "$ref": "WeboPayRecord" },
+      "description": "Cobranças e links WeboPay da Secretaria de Vendas."
+    },
+    "/teams/rej-imoveis/signatureRequests/{sigId}": {
+      "schema": { "$ref": "SignatureRequest" },
+      "description": "Solicitações de assinatura da Secretaria de Vendas."
     },
     "/users/{userId}/clients/{clientId}": {
       "schema": { "$ref": "ClientRecord" },

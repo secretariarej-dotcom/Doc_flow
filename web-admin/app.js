@@ -21,6 +21,7 @@ import {
   where,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+import { createSecretaryModule } from "./secretary.js?v=20261227d";
 
 const CONFIG_STORAGE_KEY = "docflow_web_admin_firebase_config_v1";
 const TEAM_BASE = ["teams", "rej-imoveis"];
@@ -83,10 +84,18 @@ const state = {
   clientSearch: "",
   submissionSearch: "",
   submissionStatus: "TODOS",
+  commissions: [],
+  contracts: [],
+  webopayRecords: [],
+  signatureRequests: [],
+  secretaryTab: "cadastro",
+  secretarySearch: "",
   syncErrors: {},
   activeDatabaseId: DEFAULT_META.databaseId,
   activeProjectId: DEFAULT_META.projectId,
 };
+
+let secretaryModule = null;
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -227,19 +236,37 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.add("hidden"), 3400);
 }
 
+function sanitizeDatabaseId(raw) {
+  const val = String(raw || "").trim();
+  const invalid =
+    !val ||
+    val === "(default)" ||
+    val.includes("firebasestorage.app") ||
+    val.includes("appspot.com") ||
+    val.includes("firebaseapp.com") ||
+    val.includes("://") ||
+    val.includes("/") ||
+    val.includes(".");
+  return invalid ? DEFAULT_META.databaseId : val;
+}
+
 function loadConfig() {
   try {
     const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_META, apiKey: "", appId: "" };
     const parsed = JSON.parse(raw) || {};
-    const dbId = String(parsed.databaseId || "").trim();
-    return {
+    const fixedDbId = sanitizeDatabaseId(parsed.databaseId);
+    const cfg = {
       ...DEFAULT_META,
       ...parsed,
       projectId: String(parsed.projectId || "").trim() || DEFAULT_META.projectId,
       authDomain: String(parsed.authDomain || "").trim() || DEFAULT_META.authDomain,
-      databaseId: (!dbId || dbId === "(default)") ? DEFAULT_META.databaseId : dbId,
+      databaseId: fixedDbId,
     };
+    if (parsed.databaseId !== fixedDbId) {
+      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(cfg));
+    }
+    return cfg;
   } catch {
     return { ...DEFAULT_META, apiKey: "", appId: "" };
   }
@@ -280,10 +307,15 @@ function unsubscribeData() {
   state.clients = [];
   state.submissions = [];
   state.submissionsInitialized = false;
+  state.commissions = [];
+  state.contracts = [];
+  state.webopayRecords = [];
+  state.signatureRequests = [];
   state.invites = [];
   state.accessRequests = [];
   state.syncErrors = {};
   renderSyncErrorBanner();
+  setSyncStatusBanner("");
 }
 
 function renderSyncErrorBanner() {
@@ -334,6 +366,10 @@ async function forceServerSync(showFeedback = false) {
     ["propostas", "proposals"],
     ["fichas", "registrationForms"],
     ["clientes", "clients"],
+    ["comissões", "commissions"],
+    ["contratos", "contracts"],
+    ["webopay", "webopayRecords"],
+    ["assinaturas", "signatureRequests"],
   ];
 
   const results = await Promise.allSettled(
@@ -357,6 +393,14 @@ async function forceServerSync(showFeedback = false) {
         state.forms = sortByUpdatedDesc(docs);
       } else if (colName === "clients") {
         state.clients = sortByUpdatedDesc(docs);
+      } else if (colName === "commissions") {
+        state.commissions = sortByUpdatedDesc(docs);
+      } else if (colName === "contracts") {
+        state.contracts = sortByUpdatedDesc(docs);
+      } else if (colName === "webopayRecords") {
+        state.webopayRecords = sortByUpdatedDesc(docs);
+      } else if (colName === "signatureRequests") {
+        state.signatureRequests = sortByUpdatedDesc(docs);
       }
     } else {
       hasAnyError = true;
@@ -581,7 +625,27 @@ function subscribeTeamData() {
         (a, b) => tsMillis(b.sentAt || b.updatedAt || b.createdAt) - tsMillis(a.sentAt || a.updatedAt || a.createdAt)
       );
       renderAll();
-    }, onErr("envios"))
+    }, onErr("envios")),
+    onSnapshot(scopedQuery("commissions"), (snap) => {
+      clearErr("comissões");
+      state.commissions = sortByUpdatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      renderAll();
+    }, onErr("comissões")),
+    onSnapshot(scopedQuery("contracts"), (snap) => {
+      clearErr("contratos");
+      state.contracts = sortByUpdatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      renderAll();
+    }, onErr("contratos")),
+    onSnapshot(scopedQuery("webopayRecords"), (snap) => {
+      clearErr("webopay");
+      state.webopayRecords = sortByUpdatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      renderAll();
+    }, onErr("webopay")),
+    onSnapshot(scopedQuery("signatureRequests"), (snap) => {
+      clearErr("assinaturas");
+      state.signatureRequests = sortByUpdatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      renderAll();
+    }, onErr("assinaturas"))
   );
 
   if (state.isAdmin) {
@@ -656,6 +720,7 @@ function switchView(view) {
   const titles = {
     dashboard: ["Visão Geral", state.isAdmin ? "Consolidado de toda a equipe R&J Imóveis" : "Seus registros sincronizados em tempo real"],
     submissions: ["Caixa de Envios", "Dossiês com Proposta, Ficha Cadastral e documentos anexos enviados pelo app"],
+    secretary: ["Secretaria de Vendas", "Cadastro • Proposta • Comissão • Contratos • WeboPay • Assinaturas"],
     proposals: ["Propostas Comerciais (R&J Imóveis)", "Gerencie, converta em ficha, envie no WhatsApp e imprima em PDF"],
     forms: ["Fichas Cadastrais (R&J Imóveis)", "Aquisição de imóvel por financiamento imobiliário — 2 páginas A4"],
     clients: ["Cadastro de Clientes", "Base unificada de clientes PF e PJ"],
@@ -665,7 +730,7 @@ function switchView(view) {
   $("#page-title").textContent = t;
   $("#page-subtitle").textContent = sub;
 
-  ["dashboard", "submissions", "proposals", "forms", "clients", "team"].forEach((v) => {
+  ["dashboard", "submissions", "secretary", "proposals", "forms", "clients", "team"].forEach((v) => {
     $(`#view-${v}`)?.classList.toggle("hidden", v !== view);
   });
   $$(".nav-btn").forEach((btn) => {
@@ -710,6 +775,7 @@ function renderAll() {
 
   renderDashboardTables();
   renderSubmissionsTable();
+  secretaryModule?.render();
   renderProposalsTable();
   renderFormsTable();
   renderClientsTable();
@@ -2511,6 +2577,10 @@ function downloadFile(name, content, type) {
 }
 
 function exportCsv() {
+  if (state.view === "secretary" && secretaryModule?.exportCsv()) {
+    showToast("CSV da Secretaria de Vendas exportado!");
+    return;
+  }
   if (state.view === "forms") {
     const header = ["1o Proponente", "CPF", "2o Proponente", "Imovel", "Valor de Venda", "Entrada", "FGTS", "Financiamento", "Amortizacao", "Corretor", "Status"];
     const rows = state.forms.map((f) => {
@@ -2527,23 +2597,39 @@ function exportCsv() {
 }
 
 function exportJson() {
-  const data = { exportedAt: new Date().toISOString(), proposals: state.proposals, registrationForms: state.forms, clients: state.clients };
+  const data = {
+    exportedAt: new Date().toISOString(),
+    proposals: state.proposals,
+    registrationForms: state.forms,
+    clients: state.clients,
+    commissions: state.commissions,
+    contracts: state.contracts,
+    webopayRecords: state.webopayRecords,
+    signatureRequests: state.signatureRequests,
+  };
   downloadFile("docflow_backup.json", JSON.stringify(data, null, 2), "application/json;charset=utf-8");
   showToast("Backup JSON exportado!");
 }
 
 function bindEvents() {
   $("#btn-save-config").addEventListener("click", async () => {
+    const rawDbId = $("#cfg-database-id").value.trim();
+    const fixedDbId = sanitizeDatabaseId(rawDbId);
     const cfg = {
       apiKey: $("#cfg-api-key").value.trim(),
       appId: $("#cfg-app-id").value.trim(),
-      authDomain: $("#cfg-auth-domain").value.trim(),
-      projectId: $("#cfg-project-id").value.trim(),
-      databaseId: $("#cfg-database-id").value.trim(),
+      authDomain: $("#cfg-auth-domain").value.trim() || DEFAULT_META.authDomain,
+      projectId: $("#cfg-project-id").value.trim() || DEFAULT_META.projectId,
+      databaseId: fixedDbId,
     };
+    $("#cfg-database-id").value = fixedDbId;
     localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(cfg));
     const ok = await initFirebaseFromConfig(cfg);
-    if (ok) showToast("Configuração Firebase salva!");
+    if (ok) {
+      showToast(rawDbId && rawDbId !== fixedDbId
+        ? "Database ID corrigido automaticamente para o banco do DocFlow!"
+        : "Configuração Firebase salva!");
+    }
   });
 
   $("#btn-google-login").addEventListener("click", async () => {
@@ -2597,6 +2683,21 @@ function bindEvents() {
   $("#client-search").addEventListener("input", (e) => { state.clientSearch = e.target.value; renderClientsTable(); });
   $("#submission-search")?.addEventListener("input", (e) => { state.submissionSearch = e.target.value; renderSubmissionsTable(); });
   $("#submission-status-filter")?.addEventListener("change", (e) => { state.submissionStatus = e.target.value; renderSubmissionsTable(); });
+  $("#secretary-search")?.addEventListener("input", (e) => { state.secretarySearch = e.target.value; secretaryModule?.render(); });
+  $$(".subtab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.secretaryTab = btn.dataset.sectab || "cadastro";
+      secretaryModule?.render();
+    });
+  });
+  $("#btn-secretary-new")?.addEventListener("click", () => {
+    if (state.secretaryTab === "cadastro") openFormModal();
+    else if (state.secretaryTab === "proposta") openProposalModal();
+    else if (state.secretaryTab === "comissao") secretaryModule?.openCommissionModal();
+    else if (state.secretaryTab === "contratos") secretaryModule?.openContractModal();
+    else if (state.secretaryTab === "webopay") secretaryModule?.openWeboPayModal();
+    else if (state.secretaryTab === "assinaturas") secretaryModule?.openSignatureModal();
+  });
 
   $("#invite-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -2622,7 +2723,16 @@ function bindEvents() {
   document.body.addEventListener("change", async (e) => {
     if (!e.target.classList.contains("inline-status")) return;
     const { kind, id } = e.target.dataset;
-    const colName = kind === "proposal" ? "proposals" : kind === "submission" ? "submissions" : "registrationForms";
+    const colMap = {
+      proposal: "proposals",
+      submission: "submissions",
+      form: "registrationForms",
+      commission: "commissions",
+      contract: "contracts",
+      webopay: "webopayRecords",
+      signature: "signatureRequests",
+    };
+    const colName = colMap[kind] || "registrationForms";
     try {
       await updateDoc(teamDoc(colName, id), { status: e.target.value, updatedAt: serverTimestamp() });
       showToast("Status atualizado!");
@@ -2637,6 +2747,7 @@ function bindEvents() {
     const { action, id } = btn.dataset;
 
     try {
+      if (secretaryModule && (await secretaryModule.handleAction(action, id))) return;
       if (action === "edit-proposal") openProposalModal(state.proposals.find((p) => p.id === id));
       if (action === "proposal-to-form") {
         const prop = state.proposals.find((p) => p.id === id);
@@ -2727,6 +2838,26 @@ function bindEvents() {
 }
 
 (function boot() {
+  secretaryModule = createSecretaryModule({
+    state,
+    $,
+    $$,
+    escapeHtml,
+    safeSigImg,
+    formatBrl,
+    parseNumber,
+    todayPtBr,
+    statusPill,
+    teamCol,
+    teamDoc,
+    addDoc,
+    updateDoc,
+    deleteDoc,
+    serverTimestamp,
+    showToast,
+    csvCell,
+    downloadFile,
+  });
   bindEvents();
   const cfg = loadConfig();
   fillConfigInputs(cfg);

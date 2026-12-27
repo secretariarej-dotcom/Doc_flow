@@ -545,3 +545,139 @@ test("Automated dossier submissions & chunked attachments enforce RBAC and size 
   await assertSucceeds(adminDb.doc(`${TEAM_PATH}/submissions/sub_ana_1`).delete());
 });
 
+test("Secretaria de Vendas collections enforce RBAC, enums, URLs, and signature size caps", async () => {
+  await seedInvite(BROKER1_EMAIL, "Ana Paula", true);
+  await seedInvite(BROKER2_EMAIL, "Lucas", true);
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const anaDb = verifiedCtx(BROKER1_UID, BROKER1_EMAIL);
+  const lucasDb = verifiedCtx(BROKER2_UID, BROKER2_EMAIL);
+  const adminDb = verifiedCtx(ADMIN_UID, ADMIN_EMAIL);
+  const ts = new Date(Date.now() - 4000);
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection(`${TEAM_PATH}/commissions`).get());
+  await assertFails(unauthDb.collection(`${TEAM_PATH}/contracts`).get());
+  await assertFails(unauthDb.collection(`${TEAM_PATH}/webopayRecords`).get());
+  await assertFails(unauthDb.collection(`${TEAM_PATH}/signatureRequests`).get());
+
+  // 1. Commissions
+  const commPayload = {
+    userId: BROKER1_UID,
+    proposalId: "p_1",
+    proposalNumber: "PROP-2026-001",
+    clientName: "Carlos Eduardo Souza",
+    enterprise: "Residencial Horizonte",
+    unit: "402",
+    saleValue: 350000,
+    commissionPercent: 5,
+    commissionValue: 17500,
+    brokerName: "Ana Paula",
+    brokerShare: 8750,
+    managerName: "Rodrigo Santos",
+    managerShare: 2625,
+    agencyShare: 6125,
+    expectedPayDate: "15/02/2027",
+    status: "PENDENTE",
+    notes: "Primeira parcela após ato.",
+    createdByEmail: BROKER1_EMAIL,
+    createdByName: "Ana Paula",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertSucceeds(anaDb.doc(`${TEAM_PATH}/commissions/com_1`).set(commPayload));
+  await assertFails(anaDb.doc(`${TEAM_PATH}/commissions/com_neg`).set({ ...commPayload, saleValue: -10 }));
+  await assertFails(anaDb.doc(`${TEAM_PATH}/commissions/com_bad_pct`).set({ ...commPayload, commissionPercent: 120 }));
+  await assertFails(anaDb.doc(`${TEAM_PATH}/commissions/com_bad_status`).set({ ...commPayload, status: "INVENTADO" }));
+  await assertFails(lucasDb.doc(`${TEAM_PATH}/commissions/com_1`).get());
+  await assertFails(anaDb.collection(`${TEAM_PATH}/commissions`).get());
+  await assertSucceeds(anaDb.collection(`${TEAM_PATH}/commissions`).where("userId", "==", BROKER1_UID).get());
+  await assertSucceeds(adminDb.collection(`${TEAM_PATH}/commissions`).get());
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/commissions/com_1`).update({ status: "PAGA", updatedAt: new Date(Date.now() - 500) }));
+
+  // 2. Contracts
+  const contractPayload = {
+    userId: BROKER1_UID,
+    proposalId: "p_1",
+    proposalNumber: "PROP-2026-001",
+    formId: "f_1",
+    contractNumber: "CTR-2026-014",
+    contractType: "CCV",
+    clientName: "Carlos Eduardo Souza",
+    clientDocument: "123.456.789-00",
+    enterprise: "Residencial Horizonte",
+    unit: "402",
+    contractValue: 350000,
+    brokerName: "Ana Paula",
+    signedDate: "27/12/2026",
+    registryDate: "",
+    status: "MINUTA",
+    notes: "Aguardando conferência jurídica.",
+    createdByEmail: BROKER1_EMAIL,
+    createdByName: "Ana Paula",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertSucceeds(anaDb.doc(`${TEAM_PATH}/contracts/ctr_1`).set(contractPayload));
+  await assertFails(anaDb.doc(`${TEAM_PATH}/contracts/ctr_bad_type`).set({ ...contractPayload, contractType: "LOCACAO" }));
+  await assertFails(lucasDb.doc(`${TEAM_PATH}/contracts/ctr_1`).update({ status: "ASSINADO" }));
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/contracts/ctr_1`).update({ status: "ASSINADO", updatedAt: new Date(Date.now() - 500) }));
+
+  // 3. WeboPay
+  const weboPayload = {
+    userId: BROKER1_UID,
+    proposalId: "p_1",
+    proposalNumber: "PROP-2026-001",
+    contractId: "ctr_1",
+    referenceCode: "WP-2026-0088",
+    chargeType: "SINAL",
+    payerName: "Carlos Eduardo Souza",
+    payerDocument: "123.456.789-00",
+    payerEmail: "carlos@email.com",
+    payerPhone: "(11) 98765-4321",
+    amount: 12000,
+    dueDate: "10/01/2027",
+    paidDate: "",
+    paymentLink: "https://webopay.com.br/pay/WP-2026-0088",
+    status: "AGUARDANDO",
+    notes: "Enviar link via WhatsApp.",
+    createdByEmail: BROKER1_EMAIL,
+    createdByName: "Ana Paula",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertSucceeds(anaDb.doc(`${TEAM_PATH}/webopayRecords/wp_1`).set(weboPayload));
+  await assertSucceeds(anaDb.doc(`${TEAM_PATH}/webopayRecords/wp_nolink`).set({ ...weboPayload, paymentLink: "" }));
+  await assertFails(anaDb.doc(`${TEAM_PATH}/webopayRecords/wp_jslink`).set({ ...weboPayload, paymentLink: "javascript:alert(1)" }));
+  await assertFails(anaDb.doc(`${TEAM_PATH}/webopayRecords/wp_bad_charge`).set({ ...weboPayload, chargeType: "INVALIDO" }));
+  await assertFails(lucasDb.doc(`${TEAM_PATH}/webopayRecords/wp_1`).get());
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/webopayRecords/wp_1`).update({ status: "PAGO", paidDate: "09/01/2027", updatedAt: new Date(Date.now() - 500) }));
+
+  // 4. Signature Requests
+  const sigPayload = {
+    userId: BROKER1_UID,
+    documentType: "CONTRATO",
+    documentId: "ctr_1",
+    documentTitle: "CCV — Residencial Horizonte Unid. 402",
+    signerName: "Carlos Eduardo Souza",
+    signerDocument: "123.456.789-00",
+    signerEmail: "carlos@email.com",
+    signerPhone: "(11) 98765-4321",
+    channel: "APP_TELA",
+    externalUrl: "",
+    signatureBase64: "A".repeat(8000),
+    sentDate: "27/12/2026",
+    signedDate: "27/12/2026",
+    status: "ASSINADO",
+    notes: "Assinado presencialmente no plantão.",
+    createdByEmail: BROKER1_EMAIL,
+    createdByName: "Ana Paula",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertSucceeds(anaDb.doc(`${TEAM_PATH}/signatureRequests/sig_1`).set(sigPayload));
+  await assertFails(anaDb.doc(`${TEAM_PATH}/signatureRequests/sig_huge`).set({ ...sigPayload, signatureBase64: "A".repeat(60001) }));
+  await assertFails(anaDb.doc(`${TEAM_PATH}/signatureRequests/sig_bad_url`).set({ ...sigPayload, externalUrl: "ftp://evil.example/doc" }));
+  await assertFails(lucasDb.doc(`${TEAM_PATH}/signatureRequests/sig_1`).delete());
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/signatureRequests/sig_1`).delete());
+});

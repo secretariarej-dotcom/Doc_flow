@@ -237,6 +237,106 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isOptionalMoney(data, field) {
+      return !(field in data) || (data[field] is number && data[field] >= 0 && data[field] <= 1000000000);
+    }
+
+    function isOptionalHttpUrl(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen && (data[field] == '' || data[field].matches('^https?://.+')));
+    }
+
+    function isValidCommission(data, ownerUid) {
+      return data.userId is string && data.userId == ownerUid &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160 &&
+        data.saleValue is number && data.saleValue >= 0 && data.saleValue <= 1000000000 &&
+        data.commissionPercent is number && data.commissionPercent >= 0 && data.commissionPercent <= 100 &&
+        data.commissionValue is number && data.commissionValue >= 0 && data.commissionValue <= 1000000000 &&
+        data.status in ['PENDENTE', 'FATURADA', 'PAGA', 'CANCELADA'] &&
+        isOptionalMoney(data, 'brokerShare') &&
+        isOptionalMoney(data, 'managerShare') &&
+        isOptionalMoney(data, 'agencyShare') &&
+        isOptionalString(data, 'proposalId', 128) &&
+        isOptionalString(data, 'proposalNumber', 40) &&
+        isOptionalString(data, 'enterprise', 160) &&
+        isOptionalString(data, 'unit', 60) &&
+        isOptionalString(data, 'brokerName', 120) &&
+        isOptionalString(data, 'managerName', 120) &&
+        isOptionalString(data, 'expectedPayDate', 30) &&
+        isOptionalString(data, 'notes', 2000) &&
+        isOptionalString(data, 'createdByEmail', 160) &&
+        isOptionalString(data, 'createdByName', 120) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidContract(data, ownerUid) {
+      return data.userId is string && data.userId == ownerUid &&
+        data.contractNumber is string && data.contractNumber.size() >= 1 && data.contractNumber.size() <= 60 &&
+        data.contractType in ['CCV', 'FINANCIAMENTO', 'PERMUTA', 'DISTRATO', 'ADITIVO'] &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160 &&
+        data.contractValue is number && data.contractValue >= 0 && data.contractValue <= 1000000000 &&
+        data.status in ['MINUTA', 'EM_CONFERENCIA', 'ASSINADO', 'REGISTRADO', 'CANCELADO'] &&
+        isOptionalString(data, 'proposalId', 128) &&
+        isOptionalString(data, 'proposalNumber', 40) &&
+        isOptionalString(data, 'formId', 128) &&
+        isOptionalString(data, 'clientDocument', 32) &&
+        isOptionalString(data, 'enterprise', 160) &&
+        isOptionalString(data, 'unit', 60) &&
+        isOptionalString(data, 'brokerName', 120) &&
+        isOptionalString(data, 'signedDate', 30) &&
+        isOptionalString(data, 'registryDate', 30) &&
+        isOptionalString(data, 'notes', 2000) &&
+        isOptionalString(data, 'createdByEmail', 160) &&
+        isOptionalString(data, 'createdByName', 120) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWeboPay(data, ownerUid) {
+      return data.userId is string && data.userId == ownerUid &&
+        data.referenceCode is string && data.referenceCode.size() >= 1 && data.referenceCode.size() <= 60 &&
+        data.chargeType in ['SINAL', 'COMISSAO', 'ATO', 'MENSALIDADE', 'INTERMEDIARIA', 'REPASSE'] &&
+        data.payerName is string && data.payerName.size() >= 1 && data.payerName.size() <= 160 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000000 &&
+        data.status in ['AGUARDANDO', 'LINK_ENVIADO', 'PAGO', 'VENCIDO', 'ESTORNADO'] &&
+        isOptionalString(data, 'proposalId', 128) &&
+        isOptionalString(data, 'proposalNumber', 40) &&
+        isOptionalString(data, 'contractId', 128) &&
+        isOptionalString(data, 'payerDocument', 32) &&
+        isOptionalString(data, 'payerEmail', 160) &&
+        isOptionalString(data, 'payerPhone', 40) &&
+        isOptionalString(data, 'dueDate', 30) &&
+        isOptionalString(data, 'paidDate', 30) &&
+        isOptionalHttpUrl(data, 'paymentLink', 500) &&
+        isOptionalString(data, 'notes', 2000) &&
+        isOptionalString(data, 'createdByEmail', 160) &&
+        isOptionalString(data, 'createdByName', 120) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSignatureRequest(data, ownerUid) {
+      return data.userId is string && data.userId == ownerUid &&
+        data.documentType in ['PROPOSTA', 'FICHA_CADASTRAL', 'CONTRATO', 'DISTRATO', 'ADITIVO', 'OUTRO'] &&
+        data.documentTitle is string && data.documentTitle.size() >= 1 && data.documentTitle.size() <= 200 &&
+        data.signerName is string && data.signerName.size() >= 1 && data.signerName.size() <= 160 &&
+        data.channel in ['APP_TELA', 'WHATSAPP', 'EMAIL', 'PRESENCIAL', 'CLICKSIGN', 'DOCUSIGN'] &&
+        data.status in ['PENDENTE', 'ENVIADO', 'ASSINADO', 'RECUSADO'] &&
+        isOptionalString(data, 'documentId', 128) &&
+        isOptionalString(data, 'signerDocument', 32) &&
+        isOptionalString(data, 'signerEmail', 160) &&
+        isOptionalString(data, 'signerPhone', 40) &&
+        isOptionalHttpUrl(data, 'externalUrl', 500) &&
+        isOptionalString(data, 'signatureBase64', 60000) &&
+        isOptionalString(data, 'sentDate', 30) &&
+        isOptionalString(data, 'signedDate', 30) &&
+        isOptionalString(data, 'notes', 2000) &&
+        isOptionalString(data, 'createdByEmail', 160) &&
+        isOptionalString(data, 'createdByName', 120) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- SHARED TEAM WORKSPACE (REJ Imóveis: Secretaria Admin + Corretores) ---
     match /teams/rej-imoveis {
       allow read, write: if false;
@@ -378,6 +478,70 @@ service cloud.firestore {
           allow update: if false;
           allow delete: if isValidId(subId) && isValidId(attId) && (isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid));
         }
+      }
+
+      match /commissions/{commissionId} {
+        allow list: if isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid);
+        allow get: if isValidId(commissionId) && (isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid));
+        allow create: if isTeamMember() && isValidId(commissionId) &&
+          incoming().keys().hasAll(['userId', 'clientName', 'saleValue', 'commissionPercent', 'commissionValue', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'proposalId', 'proposalNumber', 'clientName', 'enterprise', 'unit', 'saleValue', 'commissionPercent', 'commissionValue', 'brokerName', 'brokerShare', 'managerName', 'managerShare', 'agencyShare', 'expectedPayDate', 'status', 'notes', 'createdByEmail', 'createdByName', 'createdAt', 'updatedAt']) &&
+          isValidCommission(incoming(), request.auth.uid);
+        allow update: if isValidId(commissionId) &&
+          (isAdmin() || (isTeamMember() && existing().userId == request.auth.uid)) &&
+          isValidCommission(incoming(), existing().userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['proposalId', 'proposalNumber', 'clientName', 'enterprise', 'unit', 'saleValue', 'commissionPercent', 'commissionValue', 'brokerName', 'brokerShare', 'managerName', 'managerShare', 'agencyShare', 'expectedPayDate', 'status', 'notes', 'createdByEmail', 'createdByName', 'updatedAt']);
+        allow delete: if isValidId(commissionId) && (isAdmin() || (isTeamMember() && existing().userId == request.auth.uid));
+      }
+
+      match /contracts/{contractId} {
+        allow list: if isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid);
+        allow get: if isValidId(contractId) && (isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid));
+        allow create: if isTeamMember() && isValidId(contractId) &&
+          incoming().keys().hasAll(['userId', 'contractNumber', 'contractType', 'clientName', 'contractValue', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'proposalId', 'proposalNumber', 'formId', 'contractNumber', 'contractType', 'clientName', 'clientDocument', 'enterprise', 'unit', 'contractValue', 'brokerName', 'signedDate', 'registryDate', 'status', 'notes', 'createdByEmail', 'createdByName', 'createdAt', 'updatedAt']) &&
+          isValidContract(incoming(), request.auth.uid);
+        allow update: if isValidId(contractId) &&
+          (isAdmin() || (isTeamMember() && existing().userId == request.auth.uid)) &&
+          isValidContract(incoming(), existing().userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['proposalId', 'proposalNumber', 'formId', 'contractNumber', 'contractType', 'clientName', 'clientDocument', 'enterprise', 'unit', 'contractValue', 'brokerName', 'signedDate', 'registryDate', 'status', 'notes', 'createdByEmail', 'createdByName', 'updatedAt']);
+        allow delete: if isValidId(contractId) && (isAdmin() || (isTeamMember() && existing().userId == request.auth.uid));
+      }
+
+      match /webopayRecords/{recordId} {
+        allow list: if isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid);
+        allow get: if isValidId(recordId) && (isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid));
+        allow create: if isTeamMember() && isValidId(recordId) &&
+          incoming().keys().hasAll(['userId', 'referenceCode', 'chargeType', 'payerName', 'amount', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'proposalId', 'proposalNumber', 'contractId', 'referenceCode', 'chargeType', 'payerName', 'payerDocument', 'payerEmail', 'payerPhone', 'amount', 'dueDate', 'paidDate', 'paymentLink', 'status', 'notes', 'createdByEmail', 'createdByName', 'createdAt', 'updatedAt']) &&
+          isValidWeboPay(incoming(), request.auth.uid);
+        allow update: if isValidId(recordId) &&
+          (isAdmin() || (isTeamMember() && existing().userId == request.auth.uid)) &&
+          isValidWeboPay(incoming(), existing().userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['proposalId', 'proposalNumber', 'contractId', 'referenceCode', 'chargeType', 'payerName', 'payerDocument', 'payerEmail', 'payerPhone', 'amount', 'dueDate', 'paidDate', 'paymentLink', 'status', 'notes', 'createdByEmail', 'createdByName', 'updatedAt']);
+        allow delete: if isValidId(recordId) && (isAdmin() || (isTeamMember() && existing().userId == request.auth.uid));
+      }
+
+      match /signatureRequests/{sigId} {
+        allow list: if isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid);
+        allow get: if isValidId(sigId) && (isAdmin() || (isTeamMember() && resource.data.userId == request.auth.uid));
+        allow create: if isTeamMember() && isValidId(sigId) &&
+          incoming().keys().hasAll(['userId', 'documentType', 'documentTitle', 'signerName', 'channel', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'documentType', 'documentId', 'documentTitle', 'signerName', 'signerDocument', 'signerEmail', 'signerPhone', 'channel', 'externalUrl', 'signatureBase64', 'sentDate', 'signedDate', 'status', 'notes', 'createdByEmail', 'createdByName', 'createdAt', 'updatedAt']) &&
+          isValidSignatureRequest(incoming(), request.auth.uid);
+        allow update: if isValidId(sigId) &&
+          (isAdmin() || (isTeamMember() && existing().userId == request.auth.uid)) &&
+          isValidSignatureRequest(incoming(), existing().userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['documentType', 'documentId', 'documentTitle', 'signerName', 'signerDocument', 'signerEmail', 'signerPhone', 'channel', 'externalUrl', 'signatureBase64', 'sentDate', 'signedDate', 'status', 'notes', 'createdByEmail', 'createdByName', 'updatedAt']);
+        allow delete: if isValidId(sigId) && (isAdmin() || (isTeamMember() && existing().userId == request.auth.uid));
       }
     }
 

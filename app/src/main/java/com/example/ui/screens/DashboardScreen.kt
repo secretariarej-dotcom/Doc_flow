@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -90,6 +91,7 @@ fun DashboardScreen(
     onNewForm: () -> Unit,
     onOpenIntegrations: () -> Unit,
     onOpenSendSheet: () -> Unit = {},
+    onOpenSalesSecretary: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val totalApproved = proposals
@@ -232,6 +234,59 @@ fun DashboardScreen(
                             KpiCard(kpis[2], Modifier.weight(1f))
                             KpiCard(kpis[3], Modifier.weight(1f))
                         }
+                    }
+                }
+            }
+
+            // Secretaria de Vendas Module Card
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenSalesSecretary)
+                        .testTag("dashboard_sales_secretary_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.WorkOutline,
+                                    contentDescription = "Secretaria de Vendas",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Secretaria de Vendas",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Cadastro • Proposta • Comissão • Contratos • WeboPay • Assinaturas",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                            contentDescription = "Abrir Secretaria de Vendas",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }

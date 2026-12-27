@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,6 +91,7 @@ import com.example.data.model.RegistrationForm
 import com.example.data.remote.ExternalDbSyncService
 import com.example.data.remote.OcrExtractorService
 import com.example.data.repository.DocFlowRepository
+import com.example.data.repository.SalesSecretaryRepository
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LoadingStateBox
 import com.example.ui.components.SendToWebAppSheet
@@ -100,12 +102,14 @@ import com.example.ui.screens.FormsScreen
 import com.example.ui.screens.IntegrationsSheet
 import com.example.ui.screens.OcrScannerScreen
 import com.example.ui.screens.ProposalsScreen
+import com.example.ui.screens.SalesSecretaryScreen
 import com.example.ui.screens.TeamScreen
 import com.example.ui.theme.CeruleanSoft
 import com.example.ui.theme.DocFlowTheme
 import com.example.ui.theme.NavyPrimary
 import com.example.ui.theme.SkyGlow
 import com.example.viewmodel.DocFlowViewModel
+import com.example.viewmodel.SalesSecretaryViewModel
 import com.example.viewmodel.TeamAccessState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -177,10 +181,28 @@ private fun AppNavigation() {
                     }
                 }
             )
+            val secretaryViewModel: SalesSecretaryViewModel = viewModel(
+                key = "sec_${user.uid}",
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY]) {
+                            "APPLICATION_KEY missing from CreationExtras"
+                        }
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        val db = FirebaseFirestore.getInstance(databaseId)
+                        SalesSecretaryViewModel(
+                            repository = SalesSecretaryRepository(db),
+                            currentUserId = user.uid,
+                            currentUserEmail = email
+                        )
+                    }
+                }
+            )
             DocFlowAccessGate(
                 userName = displayName,
                 userEmail = email,
-                viewModel = viewModel
+                viewModel = viewModel,
+                secretaryViewModel = secretaryViewModel
             )
         }
     }
@@ -190,7 +212,8 @@ private fun AppNavigation() {
 private fun DocFlowAccessGate(
     userName: String,
     userEmail: String,
-    viewModel: DocFlowViewModel
+    viewModel: DocFlowViewModel,
+    secretaryViewModel: SalesSecretaryViewModel
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -207,7 +230,11 @@ private fun DocFlowAccessGate(
             }
         }
         is TeamAccessState.Allowed -> {
-            DocFlowWorkspace(userName = userName, viewModel = viewModel)
+            DocFlowWorkspace(
+                userName = userName,
+                viewModel = viewModel,
+                secretaryViewModel = secretaryViewModel
+            )
         }
         is TeamAccessState.Restricted -> {
             LaunchedEffect(toastMessage) {
@@ -328,7 +355,8 @@ private fun RestrictedAccessScreen(
 @Composable
 private fun DocFlowWorkspace(
     userName: String,
-    viewModel: DocFlowViewModel
+    viewModel: DocFlowViewModel,
+    secretaryViewModel: SalesSecretaryViewModel
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -341,6 +369,7 @@ private fun DocFlowWorkspace(
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showIntegrations by remember { mutableStateOf(false) }
+    var showSalesSecretary by remember { mutableStateOf(false) }
 
     val clientsState by viewModel.clientsState.collectAsStateWithLifecycle()
     val proposalsState by viewModel.proposalsState.collectAsStateWithLifecycle()
@@ -397,6 +426,15 @@ private fun DocFlowWorkspace(
                         containerColor = MaterialTheme.colorScheme.surface
                     ),
                     actions = {
+                        IconButton(
+                            onClick = { showSalesSecretary = true },
+                            modifier = Modifier.testTag("open_sales_secretary_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WorkOutline,
+                                contentDescription = "Secretaria de Vendas"
+                            )
+                        }
                         IconButton(
                             onClick = { showIntegrations = true },
                             modifier = Modifier.testTag("open_integrations_button")
@@ -522,7 +560,8 @@ private fun DocFlowWorkspace(
                                         proposal = proposalsList.firstOrNull(),
                                         form = formsList.firstOrNull()
                                     )
-                                }
+                                },
+                                onOpenSalesSecretary = { showSalesSecretary = true }
                             )
                         }
 
@@ -775,6 +814,60 @@ private fun DocFlowWorkspace(
                 showIntegrations = false
             }
         )
+    }
+
+    if (showSalesSecretary) {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            SalesSecretaryScreen(
+                secretaryViewModel = secretaryViewModel,
+                clients = clientsList,
+                proposals = proposalsList,
+                forms = formsList,
+                onBack = { showSalesSecretary = false },
+                onOpenClients = {
+                    showSalesSecretary = false
+                    currentTab = AppTab.CLIENTS
+                },
+                onNewClient = {
+                    showSalesSecretary = false
+                    viewModel.queueClientDraft(ClientRecord())
+                    currentTab = AppTab.CLIENTS
+                },
+                onOpenForms = {
+                    showSalesSecretary = false
+                    currentTab = AppTab.FORMS
+                },
+                onNewForm = {
+                    showSalesSecretary = false
+                    viewModel.queueFormDraft(RegistrationForm())
+                    currentTab = AppTab.FORMS
+                },
+                onNewProposal = {
+                    showSalesSecretary = false
+                    viewModel.queueProposalDraft(
+                        CommercialProposal(
+                            proposalNumber = "PROP-2026-${(proposalsList.size + 1).toString().padStart(3, '0')}"
+                        )
+                    )
+                    currentTab = AppTab.PROPOSALS
+                },
+                onSendProposalToWebApp = { proposal ->
+                    val matchingForm = formsList.firstOrNull { f ->
+                        (proposal.clientId.isNotBlank() && f.clientId == proposal.clientId) ||
+                            (proposal.clientDocument.isNotBlank() && f.cpfOrCnpj == proposal.clientDocument)
+                    }
+                    viewModel.openSendSheet(proposal = proposal, form = matchingForm)
+                },
+                onSendFormToWebApp = { form ->
+                    val matchingProp = proposalsList.firstOrNull { p ->
+                        (form.clientId.isNotBlank() && p.clientId == form.clientId) ||
+                            (form.cpfOrCnpj.isNotBlank() && p.clientDocument == form.cpfOrCnpj)
+                    }
+                    viewModel.openSendSheet(proposal = matchingProp, form = form)
+                },
+                onNotify = { msg -> viewModel.notifyUser(msg) }
+            )
+        }
     }
 
     sendSheetRequest?.let { req ->

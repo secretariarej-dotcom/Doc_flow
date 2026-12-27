@@ -483,11 +483,44 @@ tbody tr:hover {
   white-space: nowrap;
 }
 
-.pill-rascunho, .pill-pendente { background: var(--amber-soft); color: #92400e; }
-.pill-enviada, .pill-enviado, .pill-em_analise { background: var(--cerulean-soft); color: #075985; }
-.pill-aprovada, .pill-aprovado { background: var(--emerald-soft); color: #065f46; }
-.pill-recusada, .pill-ajustes { background: var(--rose-soft); color: #991b1b; }
+.pill-rascunho, .pill-pendente, .pill-aguardando, .pill-minuta { background: var(--amber-soft); color: #92400e; }
+.pill-enviada, .pill-enviado, .pill-em_analise, .pill-faturada, .pill-link_enviado, .pill-em_conferencia { background: var(--cerulean-soft); color: #075985; }
+.pill-aprovada, .pill-aprovado, .pill-paga, .pill-pago, .pill-assinado, .pill-registrado { background: var(--emerald-soft); color: #065f46; }
+.pill-recusada, .pill-ajustes, .pill-cancelada, .pill-cancelado, .pill-vencido, .pill-estornado, .pill-recusado { background: var(--rose-soft); color: #991b1b; }
 .pill-neutral { background: #e2e8f0; color: var(--navy); }
+
+.subtab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 20px 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.subtab-btn {
+  appearance: none;
+  border: none;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  padding: 10px 14px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-subtle);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.subtab-btn:hover {
+  color: var(--navy);
+}
+
+.subtab-btn.active {
+  color: var(--navy);
+  border-bottom-color: var(--cerulean);
+}
 
 .nav-count-alert.has-items {
   background: var(--amber);

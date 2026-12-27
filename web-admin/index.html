@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261227b" />
+  <link rel="stylesheet" href="./styles.css?v=20261227d" />
 </head>
 <body>
   <!-- Auth View -->
@@ -97,6 +97,10 @@
           <span>Envios</span>
           <span class="nav-count nav-count-alert" id="nav-count-submissions">0</span>
         </button>
+        <button class="nav-btn" data-view="secretary" type="button">
+          <span>Secretaria</span>
+          <span class="nav-count" id="nav-count-secretary">0</span>
+        </button>
         <button class="nav-btn" data-view="proposals" type="button">
           <span>Propostas REJ</span>
           <span class="nav-count" id="nav-count-proposals">0</span>
@@ -175,7 +179,10 @@
           <div class="panel" style="margin-bottom:18px;">
             <div class="panel-header">
               <h3>Últimos Envios Recebidos</h3>
-              <button class="btn btn-primary btn-sm" data-goto="submissions" type="button">Abrir Caixa de Envios</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-accent btn-sm" data-goto="secretary" type="button">Secretaria de Vendas</button>
+                <button class="btn btn-primary btn-sm" data-goto="submissions" type="button">Abrir Caixa de Envios</button>
+              </div>
             </div>
             <div class="table-wrap" id="dash-submissions-table"></div>
           </div>
@@ -213,6 +220,48 @@
             </div>
             <div id="submissions-sync-info" style="padding:10px 20px;font-size:12px;color:#475569;border-bottom:1px solid #e2e8f0;background:#f8fafc;"></div>
             <div class="table-wrap" id="submissions-table-wrap"></div>
+          </div>
+        </section>
+
+        <!-- Secretaria de Vendas -->
+        <section id="view-secretary" class="hidden">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Comissões a Receber</div>
+              <div class="kpi-value mono" id="kpi-sec-commissions" style="font-size:20px;">R$ 0,00</div>
+              <div class="kpi-meta">Pendentes e faturadas</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Contratos Ativos</div>
+              <div class="kpi-value" id="kpi-sec-contracts">0</div>
+              <div class="kpi-meta">Minutas, assinados e registrados</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">WeboPay em Aberto</div>
+              <div class="kpi-value mono" id="kpi-sec-webopay" style="font-size:20px;">R$ 0,00</div>
+              <div class="kpi-meta">Aguardando / link enviado</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Assinaturas Pendentes</div>
+              <div class="kpi-value" id="kpi-sec-signatures">0</div>
+              <div class="kpi-meta">Aguardando coleta</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="subtab-bar" role="tablist" aria-label="Abas da Secretaria de Vendas">
+              <button class="subtab-btn active" data-sectab="cadastro" type="button">Cadastro</button>
+              <button class="subtab-btn" data-sectab="proposta" type="button">Proposta</button>
+              <button class="subtab-btn" data-sectab="comissao" type="button">Comissão</button>
+              <button class="subtab-btn" data-sectab="contratos" type="button">Contratos</button>
+              <button class="subtab-btn" data-sectab="webopay" type="button">WeboPay</button>
+              <button class="subtab-btn" data-sectab="assinaturas" type="button">Assinaturas</button>
+            </div>
+            <div class="toolbar">
+              <input id="secretary-search" class="search-input" type="text" placeholder="Buscar na aba atual..." />
+              <button id="btn-secretary-new" class="btn btn-primary" type="button">+ Novo</button>
+            </div>
+            <div class="table-wrap" id="secretary-content"></div>
           </div>
         </section>
 
@@ -335,6 +384,7 @@
   <nav id="mobile-nav" class="mobile-nav hidden" aria-label="Navegação móvel">
     <button class="nav-btn active" data-view="dashboard" type="button">Início</button>
     <button class="nav-btn" data-view="submissions" type="button">Envios</button>
+    <button class="nav-btn" data-view="secretary" type="button">Secretaria</button>
     <button class="nav-btn" data-view="proposals" type="button">Propostas</button>
     <button class="nav-btn" data-view="forms" type="button">Fichas</button>
     <button class="nav-btn" data-view="clients" type="button">Clientes</button>
@@ -350,6 +400,6 @@
   <!-- Toast -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=20261227b"></script>
+  <script type="module" src="./app.js?v=20261227d"></script>
 </body>
 </html>
