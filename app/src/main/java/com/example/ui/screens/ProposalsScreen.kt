@@ -28,12 +28,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -62,7 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.BrazilMasks
 import com.example.core.PdfFormExporter
+import com.example.core.WhatsAppShareHelper
 import com.example.core.formatCurrencyBrl
 import com.example.core.parsePtBrDouble
 import com.example.data.model.ClientRecord
@@ -71,9 +75,12 @@ import com.example.data.model.ProponentData
 import com.example.data.model.ProposalItem
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyRecordsState
+import com.example.ui.components.PaymentFlowGeneratorDialog
 import com.example.ui.components.ProponentCardEditor
 import com.example.ui.components.ProposalStatusPill
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SignaturePadDialog
+import com.example.ui.components.SignatureSlotCard
 import com.example.ui.components.SyncBadge
 import com.example.ui.theme.CeruleanAccent
 import com.example.ui.theme.CeruleanSoft
@@ -93,6 +100,8 @@ fun ProposalsScreen(
     onSaveProposal: (CommercialProposal, () -> Unit) -> Unit,
     onDeleteProposal: (String) -> Unit,
     onOpenOcr: () -> Unit,
+    isAdmin: Boolean = false,
+    onConvertToForm: (CommercialProposal) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -145,6 +154,7 @@ fun ProposalsScreen(
                 onSave = { updated -> onSaveProposal(updated) { editingProposal = null } },
                 onCancel = { editingProposal = null },
                 onDelete = editingProposal!!.id.takeIf { it.isNotBlank() }?.let { { deleteCandidate = editingProposal } },
+                onConvertToForm = onConvertToForm,
                 onNotify = onNotify,
                 modifier = Modifier.fillMaxSize()
             )
@@ -297,6 +307,13 @@ fun ProposalsScreen(
                                             )
                                             SyncBadge(proposal.syncStatus)
                                         }
+                                        if (isAdmin && (proposal.createdByName.isNotBlank() || proposal.createdByEmail.isNotBlank())) {
+                                            Text(
+                                                text = "Corretor: ${proposal.createdByName.ifBlank { proposal.createdByEmail }}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -332,6 +349,7 @@ fun ProposalsScreen(
                                 onSave = { updated -> onSaveProposal(updated) { editingProposal = null } },
                                 onCancel = { editingProposal = null },
                                 onDelete = active.id.takeIf { it.isNotBlank() }?.let { { deleteCandidate = active } },
+                                onConvertToForm = onConvertToForm,
                                 onNotify = onNotify,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -370,6 +388,7 @@ private fun ProposalEditorPane(
     onSave: (CommercialProposal) -> Unit,
     onCancel: () -> Unit,
     onDelete: (() -> Unit)?,
+    onConvertToForm: (CommercialProposal) -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -402,6 +421,11 @@ private fun ProposalEditorPane(
     var validityText by remember(proposal) { mutableStateOf(proposal.validityDays.coerceAtLeast(1L).toString()) }
     var status by remember(proposal) { mutableStateOf(proposal.status.ifBlank { "RASCUNHO" }) }
     var notes by remember(proposal) { mutableStateOf(proposal.notes) }
+    var sigProp1 by remember(proposal) { mutableStateOf(proposal.signatureProponent1Base64) }
+    var sigProp2 by remember(proposal) { mutableStateOf(proposal.signatureProponent2Base64) }
+    var sigBroker by remember(proposal) { mutableStateOf(proposal.signatureBrokerBase64) }
+    var activeSignatureTarget by remember { mutableStateOf<String?>(null) }
+    var showFlowGenerator by remember { mutableStateOf(false) }
     var showClientPicker by remember { mutableStateOf(false) }
     var validationError by remember(proposal) { mutableStateOf<String?>(null) }
 
@@ -460,6 +484,9 @@ private fun ProposalEditorPane(
             teamDirector = teamDirector.trim(),
             proponent1 = proponent1,
             proponent2 = if (includeProp2) proponent2 else ProponentData(),
+            signatureProponent1Base64 = sigProp1,
+            signatureProponent2Base64 = if (includeProp2) sigProp2 else "",
+            signatureBrokerBase64 = sigBroker,
             items = mappedItems,
             subtotal = subtotal,
             discount = discountVal,
@@ -500,27 +527,24 @@ private fun ProposalEditorPane(
                 ) {
                     Icon(Icons.Outlined.PictureAsPdf, contentDescription = "Gerar PDF da proposta", tint = MaterialTheme.colorScheme.primary)
                 }
-                IconButton(onClick = {
-                    val snap = buildSnapshot()
-                    val shareText = buildString {
-                        appendLine("PROPOSTA COMERCIAL • ${snap.proposalNumber} (${snap.proposalDate})")
-                        if (snap.enterprise.isNotBlank()) appendLine("Empreendimento: ${snap.enterprise} | Unid. ${snap.unit} | ${snap.towerBlock}")
-                        appendLine("Titular 01: ${snap.proponent1.fullName} ${if (snap.proponent1.cpf.isNotBlank()) "(${snap.proponent1.cpf})" else ""}")
-                        if (snap.proponent2.hasAnyData()) appendLine("Titular 02: ${snap.proponent2.fullName}")
-                        appendLine()
-                        snap.items.forEach { item ->
-                            appendLine("- ${item.quantity}x ${item.description} (${formatCurrencyBrl(item.unitPrice)}) ${item.dueDate} = ${formatCurrencyBrl(item.lineTotal())}")
-                        }
-                        appendLine("TOTAL: ${formatCurrencyBrl(snap.totalValue)}")
-                    }
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Proposta ${snap.proposalNumber}")
-                        putExtra(Intent.EXTRA_TEXT, shareText)
-                    }
-                    context.startActivity(Intent.createChooser(intent, "Compartilhar resumo"))
-                }) {
-                    Icon(Icons.Outlined.Share, contentDescription = "Compartilhar resumo")
+                IconButton(
+                    onClick = {
+                        val snap = buildSnapshot()
+                        val summary = WhatsAppShareHelper.buildProposalSummary(snap)
+                        PdfFormExporter.exportProposalPdf(context, snap)
+                            .onSuccess { pdfIntent ->
+                                WhatsAppShareHelper.sharePdfToWhatsApp(
+                                    context = context,
+                                    pdfIntent = pdfIntent,
+                                    summaryText = summary,
+                                    chooserTitle = "Enviar proposta via WhatsApp"
+                                )
+                            }
+                            .onFailure { err -> onNotify("Erro ao gerar PDF: ${err.localizedMessage ?: "tente novamente"}") }
+                    },
+                    modifier = Modifier.testTag("whatsapp_proposal_button")
+                ) {
+                    Icon(Icons.Outlined.Share, contentDescription = "Enviar PDF e resumo no WhatsApp")
                 }
                 if (onDelete != null) {
                     IconButton(onClick = onDelete) {
@@ -552,8 +576,10 @@ private fun ProposalEditorPane(
                 )
                 OutlinedTextField(
                     value = proposalDate,
-                    onValueChange = { proposalDate = it },
+                    onValueChange = { proposalDate = BrazilMasks.maskDate(it) },
                     label = { Text("Data da proposta") },
+                    placeholder = { Text("dd/mm/aaaa") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -696,6 +722,7 @@ private fun ProposalEditorPane(
                             headerTextColor = MaterialTheme.colorScheme.onPrimary,
                             proponent = proponent1,
                             onChange = { proponent1 = it; validationError = null },
+                            onCepFeedback = onNotify,
                             modifier = Modifier.weight(1f)
                         )
                         ProponentCardEditor(
@@ -704,6 +731,7 @@ private fun ProposalEditorPane(
                             headerTextColor = MaterialTheme.colorScheme.onSecondary,
                             proponent = proponent2,
                             onChange = { proponent2 = it },
+                            onCepFeedback = onNotify,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -714,7 +742,8 @@ private fun ProposalEditorPane(
                             headerBg = NavyPrimary,
                             headerTextColor = MaterialTheme.colorScheme.onPrimary,
                             proponent = proponent1,
-                            onChange = { proponent1 = it; validationError = null }
+                            onChange = { proponent1 = it; validationError = null },
+                            onCepFeedback = onNotify
                         )
                         if (includeProp2) {
                             ProponentCardEditor(
@@ -722,7 +751,8 @@ private fun ProposalEditorPane(
                                 headerBg = CeruleanAccent,
                                 headerTextColor = MaterialTheme.colorScheme.onSecondary,
                                 proponent = proponent2,
-                                onChange = { proponent2 = it }
+                                onChange = { proponent2 = it },
+                                onCepFeedback = onNotify
                             )
                         }
                     }
@@ -732,14 +762,22 @@ private fun ProposalEditorPane(
             // 03 FLUXO DE PAGAMENTO DETALHADO
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SectionHeader("03 — Fluxo de Pagamento (${itemsState.size})", modifier = Modifier.weight(1f))
+                SectionHeader("03 — Fluxo (${itemsState.size})", modifier = Modifier.weight(1f))
+                OutlinedButton(
+                    onClick = { showFlowGenerator = true },
+                    modifier = Modifier.testTag("open_flow_generator_btn")
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Gerar")
+                }
                 OutlinedButton(onClick = { if (itemsState.size < 30) itemsState.add(EditableItem()) }) {
                     Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Parcela")
+                    Text("Linha")
                 }
             }
 
@@ -855,6 +893,66 @@ private fun ProposalEditorPane(
                 minLines = 3,
                 modifier = Modifier.fillMaxWidth()
             )
+            // 05 ASSINATURAS DIGITAIS
+            SectionHeader("05 — Assinaturas Digitais (inseridas no PDF)")
+            SignatureSlotCard(
+                label = "Proponente 01",
+                base64Png = sigProp1,
+                onSignClick = { activeSignatureTarget = "PROP1" },
+                onClearClick = { sigProp1 = "" },
+                testTagPrefix = "sig_prop1"
+            )
+            if (includeProp2) {
+                SignatureSlotCard(
+                    label = "Proponente 02 / Cônjuge",
+                    base64Png = sigProp2,
+                    onSignClick = { activeSignatureTarget = "PROP2" },
+                    onClearClick = { sigProp2 = "" },
+                    testTagPrefix = "sig_prop2"
+                )
+            }
+            SignatureSlotCard(
+                label = "Corretor(a) Responsável",
+                base64Png = sigBroker,
+                onSignClick = { activeSignatureTarget = "BROKER" },
+                onClearClick = { sigBroker = "" },
+                testTagPrefix = "sig_broker"
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        val snap = buildSnapshot()
+                        onConvertToForm(snap)
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("convert_proposal_to_form_btn")
+                ) {
+                    Icon(Icons.Outlined.SwapHoriz, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Gerar Ficha", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val snap = buildSnapshot()
+                        val summary = WhatsAppShareHelper.buildProposalSummary(snap)
+                        PdfFormExporter.exportProposalPdf(context, snap)
+                            .onSuccess { pdfIntent ->
+                                WhatsAppShareHelper.sharePdfToWhatsApp(
+                                    context = context,
+                                    pdfIntent = pdfIntent,
+                                    summaryText = summary,
+                                    chooserTitle = "Enviar proposta via WhatsApp"
+                                )
+                            }
+                            .onFailure { err -> onNotify("Erro ao gerar PDF: ${err.localizedMessage ?: "tente novamente"}") }
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("whatsapp_proposal_footer_btn")
+                ) {
+                    Icon(Icons.Outlined.Share, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("WhatsApp", maxLines = 1)
+                }
+            }
             OutlinedButton(
                 onClick = {
                     val snap = buildSnapshot()
@@ -869,6 +967,50 @@ private fun ProposalEditorPane(
                 Text("Gerar PDF da proposta (modelo REJ)")
             }
             Spacer(Modifier.height(16.dp))
+        }
+
+        if (showFlowGenerator) {
+            PaymentFlowGeneratorDialog(
+                initialBaseDate = proposalDate,
+                onDismiss = { showFlowGenerator = false },
+                onGenerate = { generatedItems, termsSummary ->
+                    itemsState.clear()
+                    generatedItems.forEach { itItem ->
+                        itemsState.add(
+                            EditableItem(
+                                description = itItem.description,
+                                qtyText = if (itItem.quantity % 1.0 == 0.0) itItem.quantity.toInt().toString() else itItem.quantity.toString(),
+                                priceText = itItem.unitPrice.toString(),
+                                dueDate = itItem.dueDate
+                            )
+                        )
+                    }
+                    if (termsSummary.isNotBlank()) paymentTerms = termsSummary
+                    showFlowGenerator = false
+                    onNotify("${generatedItems.size} linha(s) de pagamento geradas!")
+                }
+            )
+        }
+
+        activeSignatureTarget?.let { target ->
+            val padTitle = when (target) {
+                "PROP1" -> "Assinatura do Proponente 01"
+                "PROP2" -> "Assinatura do Proponente 02"
+                else -> "Assinatura do Corretor(a)"
+            }
+            SignaturePadDialog(
+                title = padTitle,
+                onDismiss = { activeSignatureTarget = null },
+                onSaveBase64 = { encoded ->
+                    when (target) {
+                        "PROP1" -> sigProp1 = encoded
+                        "PROP2" -> sigProp2 = encoded
+                        else -> sigBroker = encoded
+                    }
+                    activeSignatureTarget = null
+                    onNotify("Assinatura capturada! Salve a proposta para gravar na nuvem.")
+                }
+            )
         }
 
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {

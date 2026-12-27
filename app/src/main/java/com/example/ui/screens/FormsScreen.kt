@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -35,8 +36,9 @@ import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -46,9 +48,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -65,36 +64,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.BrazilMasks
 import com.example.core.PdfFormExporter
-import com.example.data.model.AttorneyData
+import com.example.core.WhatsAppShareHelper
 import com.example.data.model.BuyerProfile
 import com.example.data.model.ClientRecord
+import com.example.data.model.CreditAnalysisData
 import com.example.data.model.RegistrationForm
-import com.example.ui.components.BuyerProfileEditorSection
 import com.example.ui.components.ConfirmDeleteDialog
+import com.example.ui.components.CreditAnalysisEditorSection
 import com.example.ui.components.EmptyRecordsState
 import com.example.ui.components.FormStatusPill
+import com.example.ui.components.RejProponentEditorSection
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SignaturePadDialog
+import com.example.ui.components.SignatureSlotCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.SyncBadge
 import com.example.ui.theme.CeruleanSoft
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.NavyPrimary
 
-private val ATTACHED_DOC_CHECKLIST = listOf(
-    "Documentos de Identidade",
-    "CPF",
-    "Comprovante de residência",
-    "Certidão de estado civil",
-    "Comprovante de Renda",
-    "Extrato de FGTS",
-    "Carteira de trabalho",
-    "Declaração de Imposto de Renda"
-)
-
-private val PURCHASE_GOALS = listOf("Investimento", "Filhos", "Moradia", "Outros")
+private val RELATION_OPTIONS = listOf("Cônjuge", "União Estável", "Noivo(a)", "Outros")
 
 @Composable
 fun FormsScreen(
@@ -105,6 +99,8 @@ fun FormsScreen(
     onSaveForm: (RegistrationForm, () -> Unit) -> Unit,
     onDeleteForm: (String) -> Unit,
     onOpenOcr: () -> Unit,
+    isAdmin: Boolean = false,
+    onConvertToProposal: (RegistrationForm) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -127,6 +123,7 @@ fun FormsScreen(
             val matchText = q.isEmpty() ||
                 f.fullNameOrCompany.lowercase().contains(q) ||
                 f.cpfOrCnpj.lowercase().contains(q) ||
+                f.creditAnalysis.propertyAddress.lowercase().contains(q) ||
                 f.enterprise.lowercase().contains(q) ||
                 f.unit.lowercase().contains(q)
             matchStatus && matchText
@@ -145,6 +142,7 @@ fun FormsScreen(
                 onCancel = { editingForm = null },
                 onDelete = editingForm!!.id.takeIf { it.isNotBlank() }?.let { { deleteCandidate = editingForm } },
                 onOpenOcr = onOpenOcr,
+                onConvertToProposal = onConvertToProposal,
                 onNotify = onNotify,
                 modifier = Modifier.fillMaxSize()
             )
@@ -167,7 +165,7 @@ fun FormsScreen(
                             Column {
                                 Text("Fichas Cadastrais", style = MaterialTheme.typography.headlineMedium)
                                 Text(
-                                    "${forms.size} ficha(s) Plano&Plano",
+                                    "${forms.size} ficha(s) R&J Imóveis",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -186,7 +184,7 @@ fun FormsScreen(
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Buscar nome, CPF, empreendimento...") },
+                            placeholder = { Text("Buscar proponente, CPF, imóvel...") },
                             leadingIcon = { Icon(Icons.Outlined.Search, null) },
                             trailingIcon = {
                                 if (searchQuery.isNotEmpty()) {
@@ -217,7 +215,7 @@ fun FormsScreen(
                     if (filtered.isEmpty()) {
                         EmptyRecordsState(
                             title = if (forms.isEmpty()) "Nenhuma ficha cadastral" else "Nenhuma ficha encontrada",
-                            subtitle = "Preencha o modelo completo Plano&Plano (4 páginas A4) com 1º e 2º comprador, patrimônio, FGTS e procurador.",
+                            subtitle = "Preencha o novo modelo R&J Imóveis (2 páginas A4) para financiamento imobiliário com 1º e 2º proponente, análise de crédito e assinaturas.",
                             actionLabel = "Nova ficha",
                             onAction = { editingForm = RegistrationForm() },
                             secondaryActionLabel = "Ler OCR",
@@ -270,10 +268,10 @@ fun FormsScreen(
                                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        val propSummary = form.creditAnalysis.propertyAddress.ifBlank { form.enterprise }
                                         val detail = listOfNotNull(
-                                            form.enterprise.takeIf { it.isNotBlank() },
-                                            form.tower.takeIf { it.isNotBlank() },
-                                            form.unit.takeIf { it.isNotBlank() }?.let { "Unid. $it" }
+                                            propSummary.takeIf { it.isNotBlank() },
+                                            form.creditAnalysis.saleValue.takeIf { it.isNotBlank() }?.let { "Venda R$ $it" }
                                         ).joinToString(" • ")
                                         if (detail.isNotBlank()) {
                                             Text(
@@ -282,6 +280,13 @@ fun FormsScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isAdmin && (form.createdByName.isNotBlank() || form.createdByEmail.isNotBlank())) {
+                                            Text(
+                                                text = "Corretor: ${form.createdByName.ifBlank { form.createdByEmail }}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
                                             )
                                         }
                                     }
@@ -320,6 +325,7 @@ fun FormsScreen(
                                 onCancel = { editingForm = null },
                                 onDelete = active.id.takeIf { it.isNotBlank() }?.let { { deleteCandidate = active } },
                                 onOpenOcr = onOpenOcr,
+                                onConvertToProposal = onConvertToProposal,
                                 onNotify = onNotify,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -353,6 +359,7 @@ private fun FormEditorPane(
     onCancel: () -> Unit,
     onDelete: (() -> Unit)?,
     onOpenOcr: () -> Unit,
+    onConvertToProposal: (RegistrationForm) -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -362,22 +369,11 @@ private fun FormEditorPane(
     var validationError by remember(form) { mutableStateOf<String?>(null) }
 
     var clientId by remember(form) { mutableStateOf(form.clientId) }
-    var personType by remember(form) { mutableStateOf(form.personType.ifBlank { "PF" }) }
     var status by remember(form) { mutableStateOf(form.status.ifBlank { "PENDENTE" }) }
-    var howFound by remember(form) { mutableStateOf(form.howFoundEnterprise) }
-    var purchaseGoal by remember(form) { mutableStateOf(form.purchaseGoal.ifBlank { "Moradia" }) }
-    var purchaseGoalOther by remember(form) { mutableStateOf(form.purchaseGoalOther) }
-    var attachedDocs by remember(form) { mutableStateOf(form.attachedDocs) }
-    var enterprise by remember(form) { mutableStateOf(form.enterprise) }
-    var tower by remember(form) { mutableStateOf(form.tower) }
-    var unit by remember(form) { mutableStateOf(form.unit) }
-    var salesCompany by remember(form) { mutableStateOf(form.salesCompany) }
-    var brokerName by remember(form) { mutableStateOf(form.brokerName) }
-    var brokerPhone by remember(form) { mutableStateOf(form.brokerPhone) }
-    var managerName by remember(form) { mutableStateOf(form.managerName) }
-    var managerPhone by remember(form) { mutableStateOf(form.managerPhone) }
-    var signatureDateText by remember(form) { mutableStateOf(form.signatureDateText) }
     var observations by remember(form) { mutableStateOf(form.observations) }
+    var sigBuyer1 by remember(form) { mutableStateOf(form.signatureBuyer1Base64) }
+    var sigBuyer2 by remember(form) { mutableStateOf(form.signatureBuyer2Base64) }
+    var activeSignatureTarget by remember { mutableStateOf<String?>(null) }
 
     var buyer1 by remember(form) {
         val base = form.buyer1
@@ -403,15 +399,13 @@ private fun FormEditorPane(
     }
     var buyer2 by remember(form) { mutableStateOf(form.buyer2) }
     var includeBuyer2 by remember(form) { mutableStateOf(form.buyer2.hasAnyData()) }
-    var attorney by remember(form) { mutableStateOf(form.attorney) }
-    var includeAttorney by remember(form) { mutableStateOf(form.attorney.hasAnyData()) }
+    var credit by remember(form) { mutableStateOf(form.creditAnalysis) }
 
     fun buildSnapshot(): RegistrationForm {
         val resolvedName = buyer1.fullName.trim().ifBlank { form.fullNameOrCompany.trim() }
         val resolvedCpf = buyer1.cpf.trim().ifBlank { form.cpfOrCnpj.trim() }
-        val firstAcc = buyer1.checkingAccounts.firstOrNull()
         return form.copy(
-            personType = personType,
+            personType = "PF",
             clientId = clientId,
             fullNameOrCompany = resolvedName,
             cpfOrCnpj = resolvedCpf,
@@ -426,32 +420,24 @@ private fun FormEditorPane(
             fullAddress = buyer1.fullAddressLine(),
             zipCode = buyer1.zipCode.trim(),
             cityState = buyer1.cityStateLine(),
-            monthlyIncomeOrRevenue = buyer1.formalGrossIncome.trim().ifBlank { buyer1.informalGrossIncome.trim() },
-            bankName = firstAcc?.bank?.trim().orEmpty(),
-            commercialRef1 = listOfNotNull(buyer1.ref1Name.takeIf { it.isNotBlank() }, buyer1.ref1Phone.takeIf { it.isNotBlank() }).joinToString(" "),
-            commercialRef2 = listOfNotNull(buyer1.ref2Name.takeIf { it.isNotBlank() }, buyer1.ref2Phone.takeIf { it.isNotBlank() }).joinToString(" "),
+            monthlyIncomeOrRevenue = buyer1.formalGrossIncome.trim().ifBlank { buyer1.otherIncomeValue.trim() },
+            enterprise = credit.propertyAddress.trim().ifBlank { form.enterprise.trim() },
+            unit = form.unit.ifBlank { credit.propertyComplement.trim() },
             observations = observations.trim(),
             status = status,
-            howFoundEnterprise = howFound.trim(),
-            purchaseGoal = purchaseGoal,
-            purchaseGoalOther = purchaseGoalOther.trim(),
-            attachedDocs = attachedDocs,
-            enterprise = enterprise.trim(),
-            tower = tower.trim(),
-            unit = unit.trim(),
-            salesCompany = salesCompany.trim(),
-            brokerName = brokerName.trim(),
-            brokerPhone = brokerPhone.trim(),
-            managerName = managerName.trim(),
-            managerPhone = managerPhone.trim(),
             buyer1 = buyer1,
             buyer2 = if (includeBuyer2) buyer2 else BuyerProfile(),
-            attorney = if (includeAttorney) attorney else AttorneyData(),
-            signatureDateText = signatureDateText.trim()
+            creditAnalysis = credit,
+            signatureDateText = listOfNotNull(
+                credit.signatureCity.takeIf { it.isNotBlank() },
+                credit.signatureDate.takeIf { it.isNotBlank() }
+            ).joinToString(" — ").ifBlank { form.signatureDateText },
+            signatureBuyer1Base64 = sigBuyer1,
+            signatureBuyer2Base64 = if (includeBuyer2) sigBuyer2 else ""
         )
     }
 
-    val tabs = listOf("Cabeçalho", "1º Comprador", "2º Comprador", "Procurador")
+    val tabs = listOf("01 Proponente", "02 Cônjuge / 2º", "03/04 Crédito", "05/06 Assinar")
 
     Column(modifier = modifier) {
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
@@ -464,12 +450,12 @@ private fun FormEditorPane(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        if (form.id.isBlank()) "Nova Ficha Plano&Plano" else "Editar Ficha Plano&Plano",
+                        if (form.id.isBlank()) "Nova Ficha R&J Imóveis" else "Editar Ficha R&J Imóveis",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text("Modelo completo • 4 páginas A4", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Financiamento imobiliário • 2 páginas A4", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(
                     onClick = {
@@ -480,7 +466,26 @@ private fun FormEditorPane(
                     },
                     modifier = Modifier.testTag("export_form_pdf_button")
                 ) {
-                    Icon(Icons.Outlined.PictureAsPdf, "Gerar PDF (4 págs)", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Outlined.PictureAsPdf, "Gerar PDF (2 págs)", tint = MaterialTheme.colorScheme.primary)
+                }
+                IconButton(
+                    onClick = {
+                        val snap = buildSnapshot()
+                        val summary = WhatsAppShareHelper.buildFormSummary(snap)
+                        PdfFormExporter.exportRegistrationFormPdf(context, snap)
+                            .onSuccess { pdfIntent ->
+                                WhatsAppShareHelper.sharePdfToWhatsApp(
+                                    context = context,
+                                    pdfIntent = pdfIntent,
+                                    summaryText = summary,
+                                    chooserTitle = "Enviar ficha via WhatsApp"
+                                )
+                            }
+                            .onFailure { err -> onNotify("Erro ao gerar PDF: ${err.localizedMessage ?: "tente novamente"}") }
+                    },
+                    modifier = Modifier.testTag("whatsapp_form_button")
+                ) {
+                    Icon(Icons.Outlined.Share, "Enviar PDF e resumo no WhatsApp")
                 }
                 if (onDelete != null) {
                     IconButton(onClick = onDelete) {
@@ -508,10 +513,6 @@ private fun FormEditorPane(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (validationError != null) {
-                Text(validationError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
-
             when (activeTab) {
                 0 -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -531,15 +532,13 @@ private fun FormEditorPane(
                                             text = { Text(c.name) },
                                             onClick = {
                                                 clientId = c.id
-                                                personType = c.personType
                                                 buyer1 = buyer1.copy(
                                                     fullName = c.name,
                                                     cpf = c.documentNumber,
                                                     rg = c.rgOrStateReg,
                                                     email = c.email,
                                                     mobilePhone = c.phone,
-                                                    address = c.street,
-                                                    number = c.number,
+                                                    address = listOfNotNull(c.street.takeIf { it.isNotBlank() }, c.number.takeIf { it.isNotBlank() }?.let { "nº $it" }).joinToString(", "),
                                                     complement = c.complement,
                                                     neighborhood = c.neighborhood,
                                                     city = c.city,
@@ -548,7 +547,6 @@ private fun FormEditorPane(
                                                 )
                                                 validationError = null
                                                 showClientPicker = false
-                                                activeTab = 1
                                             }
                                         )
                                     }
@@ -557,18 +555,7 @@ private fun FormEditorPane(
                         }
                     }
 
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        val opts = listOf("PF" to "Pessoa Física", "PJ" to "Pessoa Jurídica")
-                        opts.forEachIndexed { index, (value, label) ->
-                            SegmentedButton(
-                                selected = personType == value,
-                                onClick = { personType = value },
-                                shape = SegmentedButtonDefaults.itemShape(index, opts.size)
-                            ) { Text(label) }
-                        }
-                    }
-
-                    Text("Status da análise", style = MaterialTheme.typography.labelLarge)
+                    Text("Status da ficha", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("PENDENTE" to "Pendente", "EM_ANALISE" to "Em análise", "APROVADA" to "Aprovada", "AJUSTES" to "Ajustes")
                             .forEach { (k, l) ->
@@ -576,123 +563,153 @@ private fun FormEditorPane(
                             }
                     }
 
-                    SectionHeader("Empreendimento & Vendas")
-                    OutlinedTextField(
-                        value = howFound,
-                        onValueChange = { howFound = it },
-                        label = { Text("Como você conheceu este empreendimento?") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    RejProponentEditorSection(
+                        prefixTag = "buyer1",
+                        buyer = buyer1,
+                        onChange = { buyer1 = it; validationError = null },
+                        isRequiredName = true,
+                        validationError = validationError,
+                        onCepFeedback = onNotify
                     )
-                    Text("Objetivo da compra", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PURCHASE_GOALS.forEach { goal ->
-                            FilterChip(selected = purchaseGoal == goal, onClick = { purchaseGoal = goal }, label = { Text(goal) })
+                }
+
+                1 -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Incluir Segundo Proponente", style = MaterialTheme.typography.titleSmall)
+                        Switch(checked = includeBuyer2, onCheckedChange = { includeBuyer2 = it })
+                    }
+                    if (includeBuyer2) {
+                        Text("Vínculo com o 1º Proponente", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            RELATION_OPTIONS.forEach { rel ->
+                                FilterChip(
+                                    selected = credit.secondProponentRelation.equals(rel, true) ||
+                                        buyer2.relationshipToProponent1.equals(rel, true),
+                                    onClick = {
+                                        credit = credit.copy(secondProponentRelation = rel)
+                                        buyer2 = buyer2.copy(relationshipToProponent1 = rel)
+                                    },
+                                    label = { Text(rel) }
+                                )
+                            }
                         }
-                    }
-                    if (purchaseGoal == "Outros") {
-                        OutlinedTextField(
-                            value = purchaseGoalOther,
-                            onValueChange = { purchaseGoalOther = it },
-                            label = { Text("Especifique o objetivo") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                        RejProponentEditorSection(
+                            prefixTag = "buyer2",
+                            buyer = buyer2,
+                            onChange = { buyer2 = it },
+                            isRequiredName = false,
+                            onCepFeedback = onNotify
+                        )
+                    } else {
+                        Text(
+                            "Ative a opção acima para preencher os dados do Cônjuge, União Estável, Noivo(a) ou outro segundo proponente.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    OutlinedTextField(
-                        value = enterprise,
-                        onValueChange = { enterprise = it },
-                        label = { Text("Empreendimento") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                }
+
+                2 -> {
+                    CreditAnalysisEditorSection(
+                        credit = credit,
+                        onChange = { credit = it }
                     )
+                }
+
+                3 -> {
+                    SectionHeader("05 — Declaração, Autorização e Assinaturas")
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "O(s) Proponente(s) declara(m) que as informações prestadas são corretas e verdadeiras e autoriza(m) consulta cadastral nos Órgãos de Proteção de Crédito (Segan / Serasa ou outros), com sigilo garantido.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = tower,
-                            onValueChange = { tower = it },
-                            label = { Text("Torre") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = unit,
-                            onValueChange = { unit = it },
-                            label = { Text("Unidade") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    OutlinedTextField(
-                        value = salesCompany,
-                        onValueChange = { salesCompany = it },
-                        label = { Text("Empresa de vendas") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = brokerName,
-                            onValueChange = { brokerName = it },
-                            label = { Text("Corretor") },
+                            value = credit.signatureCity,
+                            onValueChange = { credit = credit.copy(signatureCity = it) },
+                            label = { Text("Local") },
+                            placeholder = { Text("São Paulo") },
                             singleLine = true,
                             modifier = Modifier.weight(1.2f)
                         )
                         OutlinedTextField(
-                            value = brokerPhone,
-                            onValueChange = { brokerPhone = it },
-                            label = { Text("Telefone") },
+                            value = credit.signatureDate,
+                            onValueChange = { credit = credit.copy(signatureDate = BrazilMasks.maskDate(it)) },
+                            label = { Text("Data") },
+                            placeholder = { Text("dd/mm/aaaa") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = managerName,
-                            onValueChange = { managerName = it },
-                            label = { Text("Gerente") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1.2f)
-                        )
-                        OutlinedTextField(
-                            value = managerPhone,
-                            onValueChange = { managerPhone = it },
-                            label = { Text("Telefone") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    SectionHeader("Documentos Anexos")
-                    ATTACHED_DOC_CHECKLIST.forEach { doc ->
-                        val checked = attachedDocs.contains(doc)
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = { isChecked ->
-                                    attachedDocs = if (isChecked) (attachedDocs + doc).distinct()
-                                    else attachedDocs.filterNot { it == doc }
-                                }
-                            )
-                            Text(doc, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-
-                    SectionHeader("Assinatura & Observações")
-                    OutlinedTextField(
-                        value = signatureDateText,
-                        onValueChange = { signatureDateText = it },
-                        label = { Text("Local e data de assinatura") },
-                        placeholder = { Text("São Paulo, 27 de dezembro de 2026") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    SignatureSlotCard(
+                        label = "Primeiro Proponente",
+                        base64Png = sigBuyer1,
+                        onSignClick = { activeSignatureTarget = "BUYER1" },
+                        onClearClick = { sigBuyer1 = "" },
+                        testTagPrefix = "sig_buyer1"
                     )
+                    if (includeBuyer2) {
+                        SignatureSlotCard(
+                            label = "Segundo Proponente",
+                            base64Png = sigBuyer2,
+                            onSignClick = { activeSignatureTarget = "BUYER2" },
+                            onClearClick = { sigBuyer2 = "" },
+                            testTagPrefix = "sig_buyer2"
+                        )
+                    }
+
+                    SectionHeader("06 — Observações")
                     OutlinedTextField(
                         value = observations,
                         onValueChange = { observations = it },
-                        label = { Text("Observações / parecer") },
-                        minLines = 3,
+                        label = { Text("Observações") },
+                        minLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { onConvertToProposal(buildSnapshot()) },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("convert_form_to_proposal_btn")
+                        ) {
+                            Icon(Icons.Outlined.SwapHoriz, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Gerar Proposta", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val snap = buildSnapshot()
+                                val summary = WhatsAppShareHelper.buildFormSummary(snap)
+                                PdfFormExporter.exportRegistrationFormPdf(context, snap)
+                                    .onSuccess { pdfIntent ->
+                                        WhatsAppShareHelper.sharePdfToWhatsApp(
+                                            context = context,
+                                            pdfIntent = pdfIntent,
+                                            summaryText = summary,
+                                            chooserTitle = "Enviar ficha via WhatsApp"
+                                        )
+                                    }
+                                    .onFailure { err -> onNotify("Erro ao gerar PDF: ${err.localizedMessage ?: "tente novamente"}") }
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("whatsapp_form_footer_btn")
+                        ) {
+                            Icon(Icons.Outlined.Share, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("WhatsApp", maxLines = 1)
+                        }
+                    }
                     OutlinedButton(
                         onClick = {
                             val snap = buildSnapshot()
@@ -704,193 +721,23 @@ private fun FormEditorPane(
                     ) {
                         Icon(Icons.Outlined.PictureAsPdf, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Gerar PDF (4 págs Plano&Plano)")
-                    }
-                }
-
-                1 -> {
-                    BuyerProfileEditorSection(
-                        prefixTag = "buyer1",
-                        buyer = buyer1,
-                        onChange = { buyer1 = it; validationError = null },
-                        isRequiredName = true,
-                        validationError = validationError
-                    )
-                }
-
-                2 -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Incluir Segundo Comprador", style = MaterialTheme.typography.titleSmall)
-                        Switch(checked = includeBuyer2, onCheckedChange = { includeBuyer2 = it })
-                    }
-                    if (includeBuyer2) {
-                        BuyerProfileEditorSection(
-                            prefixTag = "buyer2",
-                            buyer = buyer2,
-                            onChange = { buyer2 = it },
-                            isRequiredName = false
-                        )
-                    } else {
-                        Text(
-                            "Ative a opção acima para preencher os dados completos do 2º comprador (páginas 3 e 4 do PDF).",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                3 -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Incluir Dados do Procurador", style = MaterialTheme.typography.titleSmall)
-                        Switch(checked = includeAttorney, onCheckedChange = { includeAttorney = it })
-                    }
-                    if (includeAttorney) {
-                        Text(
-                            "Para clientes residentes em outros estados ou no exterior, as correspondências serão remetidas ao procurador.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedTextField(
-                            value = attorney.fullName,
-                            onValueChange = { attorney = attorney.copy(fullName = it) },
-                            label = { Text("Nome completo (sem abreviações)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = attorney.fatherName,
-                            onValueChange = { attorney = attorney.copy(fatherName = it) },
-                            label = { Text("Filiação — Nome do pai") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = attorney.motherName,
-                            onValueChange = { attorney = attorney.copy(motherName = it) },
-                            label = { Text("Filiação — Nome da mãe") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = attorney.address,
-                                onValueChange = { attorney = attorney.copy(address = it) },
-                                label = { Text("Endereço") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1.7f)
-                            )
-                            OutlinedTextField(
-                                value = attorney.number,
-                                onValueChange = { attorney = attorney.copy(number = it) },
-                                label = { Text("Nº") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.6f)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = attorney.complement,
-                                onValueChange = { attorney = attorney.copy(complement = it) },
-                                label = { Text("Complemento") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = attorney.city,
-                                onValueChange = { attorney = attorney.copy(city = it) },
-                                label = { Text("Cidade") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = attorney.state,
-                                onValueChange = { attorney = attorney.copy(state = it.uppercase().take(2)) },
-                                label = { Text("UF") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.55f)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = attorney.nationality,
-                                onValueChange = { attorney = attorney.copy(nationality = it) },
-                                label = { Text("Nacionalidade") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = attorney.profession,
-                                onValueChange = { attorney = attorney.copy(profession = it) },
-                                label = { Text("Profissão") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = attorney.birthDate,
-                                onValueChange = { attorney = attorney.copy(birthDate = it) },
-                                label = { Text("Data nascimento") },
-                                placeholder = { Text("dd/mm/aaaa") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1.2f)) {
-                                listOf("Masculino", "Feminino").forEach { g ->
-                                    FilterChip(selected = attorney.gender == g, onClick = { attorney = attorney.copy(gender = g) }, label = { Text(g) })
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = attorney.homePhone,
-                                onValueChange = { attorney = attorney.copy(homePhone = it) },
-                                label = { Text("Tel. Residencial") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = attorney.mobilePhone,
-                                onValueChange = { attorney = attorney.copy(mobilePhone = it) },
-                                label = { Text("Celular") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = attorney.workPhone,
-                                onValueChange = { attorney = attorney.copy(workPhone = it) },
-                                label = { Text("Tel. Comercial") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = attorney.email,
-                                onValueChange = { attorney = attorney.copy(email = it) },
-                                label = { Text("E-mail") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1.2f)
-                            )
-                        }
-                    } else {
-                        Text(
-                            "Ative caso o comprador utilize procurador para correspondências no Brasil.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("Gerar PDF (2 págs R&J Imóveis)")
                     }
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+
+        activeSignatureTarget?.let { target ->
+            SignaturePadDialog(
+                title = if (target == "BUYER1") "Assinatura — Primeiro Proponente" else "Assinatura — Segundo Proponente",
+                onDismiss = { activeSignatureTarget = null },
+                onSaveBase64 = { encoded ->
+                    if (target == "BUYER1") sigBuyer1 = encoded else sigBuyer2 = encoded
+                    activeSignatureTarget = null
+                    onNotify("Assinatura capturada! Salve a ficha para gravar na nuvem.")
+                }
+            )
         }
 
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
@@ -900,8 +747,8 @@ private fun FormEditorPane(
                     onClick = {
                         val snap = buildSnapshot()
                         if (snap.fullNameOrCompany.isBlank()) {
-                            validationError = "Informe o nome completo do 1º Comprador."
-                            activeTab = 1
+                            validationError = "Informe o nome completo do 1º Proponente."
+                            activeTab = 0
                             return@Button
                         }
                         onSave(snap)

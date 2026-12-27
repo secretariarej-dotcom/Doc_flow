@@ -3,6 +3,8 @@ package com.example.data.remote
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.util.Log
 import com.example.data.model.OcrExtractionDraft
@@ -28,9 +30,10 @@ import org.json.JSONObject
 import kotlin.math.max
 
 private const val TAG = "OcrExtractor"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 35_000L
+private const val FALLBACK_TIMEOUT_MS = 45_000L
 private const val MAX_IMAGE_DIMENSION = 1600
+const val MAX_OCR_PAGES = 6
 
 private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -91,7 +94,11 @@ class OcrExtractorService {
             "bankName" to Schema.string(description = "Nome do banco se visível", nullable = true),
             "bankAgency" to Schema.string(description = "Agência bancária se visível", nullable = true),
             "bankAccount" to Schema.string(description = "Conta bancária se visível", nullable = true),
-            "rawText" to Schema.string(description = "Transcrição completa OCR do texto legível no documento"),
+            "detectedDocs" to Schema.array(
+                items = Schema.string(),
+                description = "Lista de documentos identificados usando EXATAMENTE os rótulos: 'Documentos de Identidade', 'CPF', 'Comprovante de residência', 'Certidão de estado civil', 'Comprovante de Renda', 'Extrato de FGTS', 'Carteira de trabalho', 'Declaração de Imposto de Renda'"
+            ),
+            "rawText" to Schema.string(description = "Transcrição completa OCR do texto legível nos documentos"),
             "confidenceNote" to Schema.string(description = "Resumo curto em português da nitidez/confiança da leitura")
         ),
         optionalProperties = listOf(
@@ -99,7 +106,7 @@ class OcrExtractorService {
             "birthplace", "birthOrFoundingDate", "email", "phone", "street", "number", "complement",
             "neighborhood", "city", "state", "zipCode", "nationalityOrSegment", "maritalStatusOrTaxRegime",
             "professionOrLegalNature", "companyName", "companyCnpj", "admissionDate", "jobTitle",
-            "monthlyIncomeOrRevenue", "bankName", "bankAgency", "bankAccount"
+            "monthlyIncomeOrRevenue", "bankName", "bankAgency", "bankAccount", "detectedDocs"
         )
     )
 
@@ -164,16 +171,62 @@ class OcrExtractorService {
         }
     }
 
-    suspend fun extractDocument(bitmap: Bitmap): Result<OcrExtractionDraft> {
+    suspend fun loadBitmapsFromUris(
+        context: Context,
+        uris: List<Uri>,
+        maxPages: Int = MAX_OCR_PAGES
+    ): List<Bitmap> = withContext(Dispatchers.IO) {
+        val result = mutableListOf<Bitmap>()
+        for (uri in uris) {
+            if (result.size >= maxPages) break
+            val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+            val isPdf = mime == "application/pdf" || uri.toString().lowercase().endsWith(".pdf")
+            if (isPdf) {
+                val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: continue
+                pfd.use { descriptor ->
+                    PdfRenderer(descriptor).use { renderer ->
+                        val remaining = (maxPages - result.size).coerceAtLeast(0)
+                        val count = minOf(renderer.pageCount, remaining)
+                        for (i in 0 until count) {
+                            renderer.openPage(i).use { page ->
+                                val scale = (MAX_IMAGE_DIMENSION.toFloat() / max(page.width, page.height).coerceAtLeast(1)).coerceAtMost(2f)
+                                val bmpW = (page.width * scale).toInt().coerceAtLeast(1)
+                                val bmpH = (page.height * scale).toInt().coerceAtLeast(1)
+                                val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                                bmp.eraseColor(Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                result.add(bmp)
+                            }
+                        }
+                    }
+                }
+            } else {
+                result.add(loadScaledBitmap(context, uri))
+            }
+        }
+        result
+    }
+
+    suspend fun extractDocument(bitmap: Bitmap): Result<OcrExtractionDraft> =
+        extractDocuments(listOf(bitmap))
+
+    suspend fun extractDocuments(bitmaps: List<Bitmap>): Result<OcrExtractionDraft> {
+        if (bitmaps.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Nenhuma imagem ou página PDF foi carregada."))
+        }
+        val limited = bitmaps.take(MAX_OCR_PAGES)
         val prompt = content {
-            image(bitmap)
+            limited.forEach { bmp -> image(bmp) }
             text(
                 """
-                Faça a leitura OCR completa e precisa deste documento brasileiro para preenchimento de Proposta Comercial imobiliária e Ficha Cadastral (RG, CNH, CPF, CNPJ, Comprovante de Endereço, Holerite, Extrato de FGTS, Certidão ou Contrato).
-                Extraia filiação (pai/mãe), órgão expedidor e data de emissão do RG, naturalidade, dados do empregador e renda bruta se estiverem legíveis.
+                Faça a leitura OCR completa e consolidada de ${limited.size} imagem(ns)/página(s) de documentos brasileiros enviados juntos para preenchimento de Proposta Comercial imobiliária e Ficha Cadastral (RG, CNH, CPF, CNPJ, Comprovante de Endereço, Certidão de estado civil, Holerite, Extrato de FGTS, Carteira de trabalho ou Declaração de Imposto de Renda).
+                Combine informações complementares entre páginas (ex: nome e RG de uma página, endereço de outra, renda e empresa do holerite).
+                Extraia filiação (pai/mãe), órgão expedidor e data de emissão do RG, naturalidade, dados do empregador e renda bruta se legíveis.
+                No array detectedDocs, liste EXATAMENTE os rótulos correspondentes aos tipos presentes nas imagens:
+                'Documentos de Identidade', 'CPF', 'Comprovante de residência', 'Certidão de estado civil', 'Comprovante de Renda', 'Extrato de FGTS', 'Carteira de trabalho', 'Declaração de Imposto de Renda'.
                 Não invente dados ausentes. Deixe null ou vazio o que não estiver visível.
-                No campo rawText, transcreva fielmente todo o texto legível organizado por linhas.
-                No campo confidenceNote, escreva uma nota curta em português sobre a nitidez da imagem.
+                No campo rawText, transcreva fielmente todo o texto legível separado por página.
+                No campo confidenceNote, escreva uma nota curta em português sobre a nitidez e quantos documentos foram combinados.
                 """.trimIndent()
             )
         }
@@ -198,6 +251,17 @@ class OcrExtractorService {
             }
 
             val json = JSONObject(jsonString)
+            val detectedDocsList = mutableListOf<String>()
+            val docsArray = json.optJSONArray("detectedDocs")
+            if (docsArray != null) {
+                for (i in 0 until docsArray.length()) {
+                    val value = docsArray.optString(i, "").trim()
+                    if (value.isNotEmpty() && value in ALLOWED_CHECKLIST_DOCS && value !in detectedDocsList) {
+                        detectedDocsList.add(value)
+                    }
+                }
+            }
+
             val draft = OcrExtractionDraft(
                 documentType = json.optString("documentType", "OUTRO").ifBlank { "OUTRO" },
                 personType = if (json.optString("personType") == "PJ") "PJ" else "PF",
@@ -231,19 +295,33 @@ class OcrExtractorService {
                 bankName = json.optStringOrEmpty("bankName"),
                 bankAgency = json.optStringOrEmpty("bankAgency"),
                 bankAccount = json.optStringOrEmpty("bankAccount"),
+                detectedDocs = detectedDocsList,
                 rawText = json.optStringOrEmpty("rawText").take(7900),
                 confidenceNote = json.optStringOrEmpty("confidenceNote").take(195)
             )
             Result.success(draft)
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "OCR timed out after fallback attempt", e)
-            Result.failure(Exception("A leitura OCR demorou demais. Tente novamente com uma foto mais próxima e iluminada."))
+            Result.failure(Exception("A leitura OCR demorou demais. Tente novamente com menos páginas ou fotos mais leves."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "OCR extraction failed", e)
-            Result.failure(Exception(e.localizedMessage ?: "Falha na leitura OCR do documento."))
+            Result.failure(Exception(e.localizedMessage ?: "Falha na leitura OCR dos documentos."))
         }
+    }
+
+    private companion object {
+        val ALLOWED_CHECKLIST_DOCS = setOf(
+            "Documentos de Identidade",
+            "CPF",
+            "Comprovante de residência",
+            "Certidão de estado civil",
+            "Comprovante de Renda",
+            "Extrato de FGTS",
+            "Carteira de trabalho",
+            "Declaração de Imposto de Renda"
+        )
     }
 
     private suspend fun collectStreamText(

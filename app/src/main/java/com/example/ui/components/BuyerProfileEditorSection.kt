@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,18 +29,27 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.core.BrazilMasks
 import com.example.data.model.AssetItem
 import com.example.data.model.BankAccountItem
 import com.example.data.model.BuyerProfile
 import com.example.data.model.CreditCardItem
 import com.example.data.model.FinancialCommitment
 import com.example.data.model.InvestmentItem
+import com.example.data.remote.ViaCepService
 import com.example.ui.theme.JetBrainsMono
+import kotlinx.coroutines.launch
 
 private val MARITAL_OPTIONS = listOf(
     "Solteiro(a)",
@@ -76,8 +88,12 @@ fun BuyerProfileEditorSection(
     onChange: (BuyerProfile) -> Unit,
     isRequiredName: Boolean = false,
     validationError: String? = null,
+    onCepFeedback: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val scope = rememberCoroutineScope()
+    var isLookingUpCep by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -132,9 +148,10 @@ fun BuyerProfileEditorSection(
             )
             OutlinedTextField(
                 value = buyer.birthDate,
-                onValueChange = { onChange(buyer.copy(birthDate = it)) },
+                onValueChange = { onChange(buyer.copy(birthDate = BrazilMasks.maskDate(it))) },
                 label = { Text("Nascimento") },
                 placeholder = { Text("dd/mm/aaaa") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -183,9 +200,10 @@ fun BuyerProfileEditorSection(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = buyer.cpf,
-                onValueChange = { onChange(buyer.copy(cpf = it)) },
+                onValueChange = { onChange(buyer.copy(cpf = BrazilMasks.maskCpf(it))) },
                 label = { Text("CPF") },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.weight(1.2f)
             )
@@ -207,9 +225,10 @@ fun BuyerProfileEditorSection(
             )
             OutlinedTextField(
                 value = buyer.rgIssueDate,
-                onValueChange = { onChange(buyer.copy(rgIssueDate = it)) },
+                onValueChange = { onChange(buyer.copy(rgIssueDate = BrazilMasks.maskDate(it))) },
                 label = { Text("Data emissão") },
                 placeholder = { Text("dd/mm/aaaa") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -257,11 +276,49 @@ fun BuyerProfileEditorSection(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
+                value = buyer.zipCode,
+                onValueChange = { onChange(buyer.copy(zipCode = BrazilMasks.maskCep(it))) },
+                label = { Text("CEP") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                trailingIcon = {
+                    IconButton(
+                        onClick = {
+                            isLookingUpCep = true
+                            scope.launch {
+                                ViaCepService.lookup(buyer.zipCode)
+                                    .onSuccess { res ->
+                                        onChange(
+                                            buyer.copy(
+                                                zipCode = res.zipCode,
+                                                address = res.street.ifBlank { buyer.address },
+                                                neighborhood = res.neighborhood.ifBlank { buyer.neighborhood },
+                                                city = res.city.ifBlank { buyer.city },
+                                                state = res.state.ifBlank { buyer.state }
+                                            )
+                                        )
+                                        onCepFeedback("Endereço preenchido pelo ViaCEP!")
+                                    }
+                                    .onFailure { err ->
+                                        onCepFeedback(err.message ?: "CEP não encontrado.")
+                                    }
+                                isLookingUpCep = false
+                            }
+                        },
+                        enabled = !isLookingUpCep
+                    ) {
+                        if (isLookingUpCep) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Outlined.Search, contentDescription = "Buscar CEP")
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.weight(1.1f)
+            )
+            OutlinedTextField(
                 value = buyer.city,
                 onValueChange = { onChange(buyer.copy(city = it)) },
                 label = { Text("Cidade") },
                 singleLine = true,
-                modifier = Modifier.weight(1.3f)
+                modifier = Modifier.weight(1.15f)
             )
             OutlinedTextField(
                 value = buyer.state,
@@ -269,13 +326,6 @@ fun BuyerProfileEditorSection(
                 label = { Text("UF") },
                 singleLine = true,
                 modifier = Modifier.weight(0.55f)
-            )
-            OutlinedTextField(
-                value = buyer.zipCode,
-                onValueChange = { onChange(buyer.copy(zipCode = it)) },
-                label = { Text("CEP") },
-                singleLine = true,
-                modifier = Modifier.weight(0.95f)
             )
         }
         OutlinedTextField(
@@ -302,15 +352,17 @@ fun BuyerProfileEditorSection(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = buyer.homePhone,
-                onValueChange = { onChange(buyer.copy(homePhone = it)) },
+                onValueChange = { onChange(buyer.copy(homePhone = BrazilMasks.maskPhone(it))) },
                 label = { Text("Tel. Residencial") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
                 value = buyer.mobilePhone,
-                onValueChange = { onChange(buyer.copy(mobilePhone = it)) },
+                onValueChange = { onChange(buyer.copy(mobilePhone = BrazilMasks.maskPhone(it))) },
                 label = { Text("Tel. Celular") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -334,17 +386,19 @@ fun BuyerProfileEditorSection(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = buyer.companyCnpj,
-                onValueChange = { onChange(buyer.copy(companyCnpj = it)) },
+                onValueChange = { onChange(buyer.copy(companyCnpj = BrazilMasks.maskCnpj(it))) },
                 label = { Text("CNPJ") },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.weight(1.2f)
             )
             OutlinedTextField(
                 value = buyer.admissionDate,
-                onValueChange = { onChange(buyer.copy(admissionDate = it)) },
+                onValueChange = { onChange(buyer.copy(admissionDate = BrazilMasks.maskDate(it))) },
                 label = { Text("Admissão") },
                 placeholder = { Text("dd/mm/aaaa") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -359,8 +413,9 @@ fun BuyerProfileEditorSection(
             )
             OutlinedTextField(
                 value = buyer.workPhone,
-                onValueChange = { onChange(buyer.copy(workPhone = it)) },
+                onValueChange = { onChange(buyer.copy(workPhone = BrazilMasks.maskPhone(it))) },
                 label = { Text("Tel. Comercial") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -441,9 +496,10 @@ fun BuyerProfileEditorSection(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = buyer.informalStartDate,
-                onValueChange = { onChange(buyer.copy(informalStartDate = it)) },
+                onValueChange = { onChange(buyer.copy(informalStartDate = BrazilMasks.maskDate(it))) },
                 label = { Text("Início") },
                 placeholder = { Text("dd/mm/aaaa") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -817,8 +873,9 @@ fun BuyerProfileEditorSection(
             )
             OutlinedTextField(
                 value = buyer.ref1Phone,
-                onValueChange = { onChange(buyer.copy(ref1Phone = it)) },
+                onValueChange = { onChange(buyer.copy(ref1Phone = BrazilMasks.maskPhone(it))) },
                 label = { Text("Telefone") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
                 modifier = Modifier.weight(0.95f)
             )
@@ -833,8 +890,9 @@ fun BuyerProfileEditorSection(
             )
             OutlinedTextField(
                 value = buyer.ref2Phone,
-                onValueChange = { onChange(buyer.copy(ref2Phone = it)) },
+                onValueChange = { onChange(buyer.copy(ref2Phone = BrazilMasks.maskPhone(it))) },
                 label = { Text("Telefone") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
                 modifier = Modifier.weight(0.95f)
             )

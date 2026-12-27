@@ -4,11 +4,13 @@ import android.content.Context
 import com.example.R
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
+import com.example.data.model.AccessRequest
 import com.example.data.model.ClientRecord
 import com.example.data.model.CommercialProposal
 import com.example.data.model.ExternalDbConfig
 import com.example.data.model.OcrScanRecord
 import com.example.data.model.RegistrationForm
+import com.example.data.model.TeamInvite
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -25,6 +27,10 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
+const val TEAM_ID = "rej-imoveis"
+const val ADMIN_EMAIL = "secretaria.rej@gmail.com"
+private const val MAX_SIGNATURE_LEN = 59_000
+
 class DocFlowRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
@@ -35,20 +41,27 @@ class DocFlowRepository(
         )
     )
 
+    private fun teamRoot() = db.collection("teams").document(TEAM_ID)
+
     private fun requireUserId(): String {
         return auth.currentUser?.uid
             ?: throw IllegalStateException("Usuário precisa estar autenticado com Google.")
     }
 
-    private fun <T> observeUserCollection(
-        collectionName: String,
-        clazz: Class<T>,
-        expectedUid: String
+    private fun currentEmailLower(): String =
+        auth.currentUser?.email.orEmpty().trim().lowercase()
+
+    private fun currentDisplayName(): String =
+        auth.currentUser?.displayName.orEmpty().trim().take(120)
+
+    private fun <T> observeQuery(
+        path: String,
+        expectedUid: String,
+        query: com.google.firebase.firestore.Query,
+        clazz: Class<T>
     ): Flow<List<T>> = flow {
-        val path = "users/$expectedUid/$collectionName"
         emitAll(
-            db.collection("users").document(expectedUid).collection(collectionName)
-                .snapshots()
+            query.snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
@@ -66,14 +79,41 @@ class DocFlowRepository(
         )
     }
 
-    fun observeClients(userId: String): Flow<List<ClientRecord>> =
-        observeUserCollection("clients", ClientRecord::class.java, userId)
+    private fun <T> observeUserCollection(
+        collectionName: String,
+        clazz: Class<T>,
+        expectedUid: String
+    ): Flow<List<T>> = observeQuery(
+        path = "users/$expectedUid/$collectionName",
+        expectedUid = expectedUid,
+        query = db.collection("users").document(expectedUid).collection(collectionName),
+        clazz = clazz
+    )
 
-    fun observeProposals(userId: String): Flow<List<CommercialProposal>> =
-        observeUserCollection("proposals", CommercialProposal::class.java, userId)
+    private fun <T> observeTeamCollection(
+        collectionName: String,
+        clazz: Class<T>,
+        userId: String,
+        isAdmin: Boolean
+    ): Flow<List<T>> {
+        val col = teamRoot().collection(collectionName)
+        val query = if (isAdmin) col else col.whereEqualTo("userId", userId)
+        return observeQuery(
+            path = "teams/$TEAM_ID/$collectionName",
+            expectedUid = userId,
+            query = query,
+            clazz = clazz
+        )
+    }
 
-    fun observeForms(userId: String): Flow<List<RegistrationForm>> =
-        observeUserCollection("registrationForms", RegistrationForm::class.java, userId)
+    fun observeClients(userId: String, isAdmin: Boolean): Flow<List<ClientRecord>> =
+        observeTeamCollection("clients", ClientRecord::class.java, userId, isAdmin)
+
+    fun observeProposals(userId: String, isAdmin: Boolean): Flow<List<CommercialProposal>> =
+        observeTeamCollection("proposals", CommercialProposal::class.java, userId, isAdmin)
+
+    fun observeForms(userId: String, isAdmin: Boolean): Flow<List<RegistrationForm>> =
+        observeTeamCollection("registrationForms", RegistrationForm::class.java, userId, isAdmin)
 
     fun observeOcrHistory(userId: String): Flow<List<OcrScanRecord>> =
         observeUserCollection("ocrHistory", OcrScanRecord::class.java, userId)
@@ -81,15 +121,245 @@ class DocFlowRepository(
     fun observeIntegrations(userId: String): Flow<List<ExternalDbConfig>> =
         observeUserCollection("integrations", ExternalDbConfig::class.java, userId)
 
-    // --- CLIENTS CRUD ---
+    // --- TEAM ACCESS, INVITES & REQUESTS ---
+
+    fun observeMyInvite(emailLower: String, expectedUid: String): Flow<TeamInvite?> = flow {
+        val safeEmail = emailLower.trim().lowercase()
+        if (safeEmail.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        val path = "teams/$TEAM_ID/invites/$safeEmail"
+        emitAll(
+            teamRoot().collection("invites").document(safeEmail)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) snap.toObject(TeamInvite::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    else null
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    if (firestoreError != null && auth.currentUser?.uid == expectedUid) {
+                        handleFirestoreError(firestoreError, OperationType.GET, path)
+                    }
+                    emit(null)
+                }
+        )
+    }
+
+    fun observeMyAccessRequest(userId: String): Flow<AccessRequest?> = flow {
+        val path = "teams/$TEAM_ID/accessRequests/$userId"
+        emitAll(
+            teamRoot().collection("accessRequests").document(userId)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) snap.toObject(AccessRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    else null
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    if (firestoreError != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(firestoreError, OperationType.GET, path)
+                    }
+                    emit(null)
+                }
+        )
+    }
+
+    fun observeInvites(adminUid: String): Flow<List<TeamInvite>> =
+        observeQuery(
+            path = "teams/$TEAM_ID/invites",
+            expectedUid = adminUid,
+            query = teamRoot().collection("invites"),
+            clazz = TeamInvite::class.java
+        )
+
+    fun observeAccessRequests(adminUid: String): Flow<List<AccessRequest>> =
+        observeQuery(
+            path = "teams/$TEAM_ID/accessRequests",
+            expectedUid = adminUid,
+            query = teamRoot().collection("accessRequests"),
+            clazz = AccessRequest::class.java
+        )
+
+    suspend fun saveInvite(email: String, displayName: String, role: String = "BROKER", active: Boolean = true): Result<Unit> {
+        val emailKey = email.trim().lowercase()
+        val path = "teams/$TEAM_ID/invites/$emailKey"
+        return try {
+            require(emailKey.matches(Regex("^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"))) {
+                "Informe um e-mail Google válido."
+            }
+            val safeName = displayName.trim().take(120).ifEmpty { emailKey.substringBefore("@") }
+            val safeRole = if (role == "ADMIN") "ADMIN" else "BROKER"
+            val docRef = teamRoot().collection("invites").document(emailKey)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "displayName" to safeName,
+                        "role" to safeRole,
+                        "active" to active,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "email" to emailKey,
+                        "displayName" to safeName,
+                        "role" to safeRole,
+                        "active" to active,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteInvite(emailKeyRaw: String): Result<Unit> {
+        val emailKey = emailKeyRaw.trim().lowercase()
+        val path = "teams/$TEAM_ID/invites/$emailKey"
+        return try {
+            require(emailKey.isNotBlank())
+            teamRoot().collection("invites").document(emailKey).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitAccessRequest(email: String, displayName: String): Result<Unit> {
+        val uid = requireUserId()
+        val path = "teams/$TEAM_ID/accessRequests/$uid"
+        return try {
+            val emailLower = email.trim().lowercase()
+            require(emailLower.isNotBlank()) { "Conta Google sem e-mail válido." }
+            teamRoot().collection("accessRequests").document(uid).set(
+                mapOf(
+                    "uid" to uid,
+                    "email" to emailLower,
+                    "displayName" to displayName.trim().take(120),
+                    "status" to "PENDING",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAccessRequestStatus(reqUid: String, status: String): Result<Unit> {
+        val path = "teams/$TEAM_ID/accessRequests/$reqUid"
+        return try {
+            require(status in listOf("PENDING", "APPROVED", "REJECTED"))
+            teamRoot().collection("accessRequests").document(reqUid).update(
+                mapOf(
+                    "status" to status,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun migrateLegacyUserRecords(): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val email = currentEmailLower()
+            val name = currentDisplayName()
+            var copied = 0
+
+            val legacyClients = db.collection("users").document(uid).collection("clients").get().await()
+            for (doc in legacyClients.documents) {
+                val target = teamRoot().collection("clients").document(doc.id)
+                if (!target.get().await().exists()) {
+                    val data = doc.data?.toMutableMap() ?: continue
+                    data["userId"] = uid
+                    if (email.isNotBlank() && !data.containsKey("createdByEmail")) data["createdByEmail"] = email
+                    if (name.isNotBlank() && !data.containsKey("createdByName")) data["createdByName"] = name
+                    data["updatedAt"] = FieldValue.serverTimestamp()
+                    data["createdAt"] = data["createdAt"] ?: FieldValue.serverTimestamp()
+                    target.set(data).await()
+                    copied++
+                }
+            }
+
+            val legacyProps = db.collection("users").document(uid).collection("proposals").get().await()
+            for (doc in legacyProps.documents) {
+                val target = teamRoot().collection("proposals").document(doc.id)
+                if (!target.get().await().exists()) {
+                    val data = doc.data?.toMutableMap() ?: continue
+                    data["userId"] = uid
+                    if (email.isNotBlank() && !data.containsKey("createdByEmail")) data["createdByEmail"] = email
+                    if (name.isNotBlank() && !data.containsKey("createdByName")) data["createdByName"] = name
+                    data["updatedAt"] = FieldValue.serverTimestamp()
+                    data["createdAt"] = data["createdAt"] ?: FieldValue.serverTimestamp()
+                    target.set(data).await()
+                    copied++
+                }
+            }
+
+            val legacyForms = db.collection("users").document(uid).collection("registrationForms").get().await()
+            for (doc in legacyForms.documents) {
+                val target = teamRoot().collection("registrationForms").document(doc.id)
+                if (!target.get().await().exists()) {
+                    val data = doc.data?.toMutableMap() ?: continue
+                    data["userId"] = uid
+                    if (email.isNotBlank() && !data.containsKey("createdByEmail")) data["createdByEmail"] = email
+                    if (name.isNotBlank() && !data.containsKey("createdByName")) data["createdByName"] = name
+                    data["updatedAt"] = FieldValue.serverTimestamp()
+                    data["createdAt"] = data["createdAt"] ?: FieldValue.serverTimestamp()
+                    target.set(data).await()
+                    copied++
+                }
+            }
+
+            Result.success(
+                if (copied == 0) "Nenhum registro antigo pendente de migração."
+                else "$copied registro(s) migrado(s) para o workspace da equipe!"
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- CLIENTS CRUD (Shared Team Workspace) ---
 
     suspend fun saveClient(client: ClientRecord): Result<String> {
         val isNew = client.id.isBlank()
-        var path = "users/${auth.currentUser?.uid ?: "unauth"}/clients"
+        var path = "teams/$TEAM_ID/clients"
         return try {
             val uid = requireUserId()
             require(client.name.isNotBlank()) { "Informe o nome ou razão social do cliente." }
-            val col = db.collection("users").document(uid).collection("clients")
+            val col = teamRoot().collection("clients")
             val docRef = if (isNew) col.document() else col.document(client.id)
             path = docRef.path
 
@@ -118,6 +388,8 @@ class DocFlowRepository(
             if (isNew) {
                 val payload = baseFields + mapOf(
                     "userId" to uid,
+                    "createdByEmail" to currentEmailLower().take(160),
+                    "createdByName" to currentDisplayName().take(120),
                     "createdAt" to FieldValue.serverTimestamp()
                 )
                 docRef.set(payload).await()
@@ -134,11 +406,11 @@ class DocFlowRepository(
     }
 
     suspend fun deleteClient(clientId: String): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauth"}/clients/$clientId"
+        var path = "teams/$TEAM_ID/clients/$clientId"
         return try {
-            val uid = requireUserId()
+            requireUserId()
             require(clientId.isNotBlank())
-            val docRef = db.collection("users").document(uid).collection("clients").document(clientId)
+            val docRef = teamRoot().collection("clients").document(clientId)
             path = docRef.path
             docRef.delete().await()
             Result.success(Unit)
@@ -150,11 +422,11 @@ class DocFlowRepository(
         }
     }
 
-    // --- PROPOSALS CRUD (REJ Imóveis Template) ---
+    // --- PROPOSALS CRUD (REJ Imóveis Template — Shared Team Workspace) ---
 
     suspend fun saveProposal(proposal: CommercialProposal): Result<String> {
         val isNew = proposal.id.isBlank()
-        var path = "users/${auth.currentUser?.uid ?: "unauth"}/proposals"
+        var path = "teams/$TEAM_ID/proposals"
         return try {
             val uid = requireUserId()
             val effectiveClientName = proposal.proponent1.fullName.ifBlank { proposal.clientName }
@@ -167,7 +439,7 @@ class DocFlowRepository(
             }
             val effectiveDoc = proposal.proponent1.cpf.ifBlank { proposal.clientDocument }
 
-            val col = db.collection("users").document(uid).collection("proposals")
+            val col = teamRoot().collection("proposals")
             val docRef = if (isNew) col.document() else col.document(proposal.id)
             path = docRef.path
 
@@ -205,6 +477,9 @@ class DocFlowRepository(
                 "teamDirector" to proposal.teamDirector.trim().take(120).ifEmpty { null },
                 "proponent1" to proposal.proponent1.toMap(),
                 "proponent2" to if (proposal.proponent2.hasAnyData()) proposal.proponent2.toMap() else null,
+                "signatureProponent1Base64" to proposal.signatureProponent1Base64.take(MAX_SIGNATURE_LEN),
+                "signatureProponent2Base64" to proposal.signatureProponent2Base64.take(MAX_SIGNATURE_LEN),
+                "signatureBrokerBase64" to proposal.signatureBrokerBase64.take(MAX_SIGNATURE_LEN),
                 "items" to sanitizedItems,
                 "subtotal" to subtotal,
                 "discount" to discount,
@@ -221,6 +496,8 @@ class DocFlowRepository(
             if (isNew) {
                 val payload = baseFields + mapOf(
                     "userId" to uid,
+                    "createdByEmail" to currentEmailLower().take(160),
+                    "createdByName" to currentDisplayName().take(120),
                     "createdAt" to FieldValue.serverTimestamp()
                 )
                 docRef.set(payload).await()
@@ -237,11 +514,11 @@ class DocFlowRepository(
     }
 
     suspend fun deleteProposal(proposalId: String): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauth"}/proposals/$proposalId"
+        var path = "teams/$TEAM_ID/proposals/$proposalId"
         return try {
-            val uid = requireUserId()
+            requireUserId()
             require(proposalId.isNotBlank())
-            val docRef = db.collection("users").document(uid).collection("proposals").document(proposalId)
+            val docRef = teamRoot().collection("proposals").document(proposalId)
             path = docRef.path
             docRef.delete().await()
             Result.success(Unit)
@@ -253,17 +530,17 @@ class DocFlowRepository(
         }
     }
 
-    // --- REGISTRATION FORMS (Plano&Plano Ficha Cadastral) CRUD ---
+    // --- REGISTRATION FORMS (Plano&Plano Ficha Cadastral — Shared Team Workspace) ---
 
     suspend fun saveForm(form: RegistrationForm): Result<String> {
         val isNew = form.id.isBlank()
-        var path = "users/${auth.currentUser?.uid ?: "unauth"}/registrationForms"
+        var path = "teams/$TEAM_ID/registrationForms"
         return try {
             val uid = requireUserId()
             val effectiveName = form.buyer1.fullName.ifBlank { form.fullNameOrCompany }
             require(effectiveName.isNotBlank()) { "Informe o nome completo do 1º comprador na ficha." }
 
-            val col = db.collection("users").document(uid).collection("registrationForms")
+            val col = teamRoot().collection("registrationForms")
             val docRef = if (isNew) col.document() else col.document(form.id)
             path = docRef.path
 
@@ -319,7 +596,10 @@ class DocFlowRepository(
                 "buyer1" to form.buyer1.toMap(),
                 "buyer2" to if (form.buyer2.hasAnyData()) form.buyer2.toMap() else null,
                 "attorney" to if (form.attorney.hasAnyData()) form.attorney.toMap() else null,
+                "creditAnalysis" to if (form.creditAnalysis.hasAnyData()) form.creditAnalysis.toMap() else null,
                 "signatureDateText" to form.signatureDateText.trim().take(80).ifEmpty { null },
+                "signatureBuyer1Base64" to form.signatureBuyer1Base64.take(MAX_SIGNATURE_LEN),
+                "signatureBuyer2Base64" to form.signatureBuyer2Base64.take(MAX_SIGNATURE_LEN),
                 "status" to form.status.takeIf { it in listOf("PENDENTE", "EM_ANALISE", "APROVADA", "AJUSTES") }.orEmpty().ifEmpty { "PENDENTE" },
                 "externalId" to form.externalId.trim().take(128).ifEmpty { null },
                 "syncStatus" to form.syncStatus.takeIf { it in listOf("LOCAL", "SYNCED", "ERROR") }.orEmpty().ifEmpty { "LOCAL" },
@@ -329,6 +609,8 @@ class DocFlowRepository(
             if (isNew) {
                 val payload = baseFields + mapOf(
                     "userId" to uid,
+                    "createdByEmail" to currentEmailLower().take(160),
+                    "createdByName" to currentDisplayName().take(120),
                     "createdAt" to FieldValue.serverTimestamp()
                 )
                 docRef.set(payload).await()
@@ -345,11 +627,11 @@ class DocFlowRepository(
     }
 
     suspend fun deleteForm(formId: String): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauth"}/registrationForms/$formId"
+        var path = "teams/$TEAM_ID/registrationForms/$formId"
         return try {
-            val uid = requireUserId()
+            requireUserId()
             require(formId.isNotBlank())
-            val docRef = db.collection("users").document(uid).collection("registrationForms").document(formId)
+            val docRef = teamRoot().collection("registrationForms").document(formId)
             path = docRef.path
             docRef.delete().await()
             Result.success(Unit)
@@ -361,7 +643,7 @@ class DocFlowRepository(
         }
     }
 
-    // --- OCR HISTORY ---
+    // --- OCR HISTORY (Per-user private) ---
 
     suspend fun saveOcrHistory(record: OcrScanRecord): Result<String> {
         var path = "users/${auth.currentUser?.uid ?: "unauth"}/ocrHistory"
@@ -429,7 +711,7 @@ class DocFlowRepository(
         }
     }
 
-    // --- EXTERNAL INTEGRATIONS CONFIG ---
+    // --- EXTERNAL INTEGRATIONS CONFIG (Per-user private) ---
 
     suspend fun saveIntegration(config: ExternalDbConfig): Result<String> {
         val isNew = config.id.isBlank()

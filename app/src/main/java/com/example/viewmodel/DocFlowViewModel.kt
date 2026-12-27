@@ -7,14 +7,18 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.UiState
+import com.example.data.model.AccessRequest
 import com.example.data.model.ClientRecord
 import com.example.data.model.CommercialProposal
 import com.example.data.model.ExternalDbConfig
 import com.example.data.model.OcrExtractionDraft
 import com.example.data.model.OcrScanRecord
 import com.example.data.model.RegistrationForm
+import com.example.data.model.TeamInvite
 import com.example.data.remote.ExternalDbSyncService
+import com.example.data.remote.MAX_OCR_PAGES
 import com.example.data.remote.OcrExtractorService
+import com.example.data.repository.ADMIN_EMAIL
 import com.example.data.repository.DocFlowRepository
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -25,6 +29,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -36,18 +42,55 @@ sealed interface OcrProcessState {
     data class Error(val message: String) : OcrProcessState
 }
 
+sealed interface TeamAccessState {
+    data object Checking : TeamAccessState
+    data object Allowed : TeamAccessState
+    data class Restricted(val pendingRequest: AccessRequest?) : TeamAccessState
+}
+
 data class SyncFeedback(
     val isBusy: Boolean = false,
     val isError: Boolean = false,
     val message: String = ""
 )
 
+data class QueuedOcrPage(
+    val id: String,
+    val uri: Uri,
+    val label: String,
+    val isPdf: Boolean
+)
+
 class DocFlowViewModel(
     private val repository: DocFlowRepository,
     private val ocrService: OcrExtractorService,
     private val syncService: ExternalDbSyncService,
-    private val currentUserId: String
+    private val currentUserId: String,
+    val currentUserEmail: String,
+    val currentUserName: String
 ) : ViewModel() {
+
+    private val emailLower: String = currentUserEmail.trim().lowercase()
+    val isAdmin: Boolean = emailLower == ADMIN_EMAIL
+
+    val teamAccessState: StateFlow<TeamAccessState> = if (isAdmin) {
+        MutableStateFlow(TeamAccessState.Allowed)
+    } else {
+        combine(
+            repository.observeMyInvite(emailLower, currentUserId),
+            repository.observeMyAccessRequest(currentUserId)
+        ) { invite, request ->
+            if (invite != null && invite.active) {
+                TeamAccessState.Allowed
+            } else {
+                TeamAccessState.Restricted(request)
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = TeamAccessState.Checking
+        )
+    }
 
     private fun <T> Flow<List<T>>.toUiState(label: String): StateFlow<UiState<List<T>>> =
         this.map<List<T>, UiState<List<T>>> { UiState.Success(it) }
@@ -67,17 +110,17 @@ class DocFlowViewModel(
             )
 
     val clientsState: StateFlow<UiState<List<ClientRecord>>> =
-        repository.observeClients(currentUserId)
+        repository.observeClients(currentUserId, isAdmin)
             .map { list -> list.sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) } }
             .toUiState("clientes")
 
     val proposalsState: StateFlow<UiState<List<CommercialProposal>>> =
-        repository.observeProposals(currentUserId)
+        repository.observeProposals(currentUserId, isAdmin)
             .map { list -> list.sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) } }
             .toUiState("propostas")
 
     val formsState: StateFlow<UiState<List<RegistrationForm>>> =
-        repository.observeForms(currentUserId)
+        repository.observeForms(currentUserId, isAdmin)
             .map { list -> list.sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) } }
             .toUiState("fichas cadastrais")
 
@@ -91,11 +134,24 @@ class DocFlowViewModel(
             .map { list -> list.sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) } }
             .toUiState("integrações")
 
+    val invitesState: StateFlow<UiState<List<TeamInvite>>> =
+        (if (isAdmin) repository.observeInvites(currentUserId) else flowOf(emptyList()))
+            .map { list -> list.sortedBy { it.displayName.lowercase() } }
+            .toUiState("equipe")
+
+    val accessRequestsState: StateFlow<UiState<List<AccessRequest>>> =
+        (if (isAdmin) repository.observeAccessRequests(currentUserId) else flowOf(emptyList()))
+            .map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+            .toUiState("solicitações")
+
     private val _ocrState = MutableStateFlow<OcrProcessState>(OcrProcessState.Idle)
     val ocrState: StateFlow<OcrProcessState> = _ocrState.asStateFlow()
 
-    private val _previewBitmap = MutableStateFlow<Bitmap?>(null)
-    val previewBitmap: StateFlow<Bitmap?> = _previewBitmap.asStateFlow()
+    private val _previewBitmaps = MutableStateFlow<List<Bitmap>>(emptyList())
+    val previewBitmaps: StateFlow<List<Bitmap>> = _previewBitmaps.asStateFlow()
+
+    private val _queuedOcrPages = MutableStateFlow<List<QueuedOcrPage>>(emptyList())
+    val queuedOcrPages: StateFlow<List<QueuedOcrPage>> = _queuedOcrPages.asStateFlow()
 
     private val _syncFeedback = MutableStateFlow(SyncFeedback())
     val syncFeedback: StateFlow<SyncFeedback> = _syncFeedback.asStateFlow()
@@ -103,7 +159,13 @@ class DocFlowViewModel(
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
-    // Cross-tab draft handoff (OCR -> Client / Form / Proposal, Client -> Proposal / Form)
+    private val _isSubmittingRequest = MutableStateFlow(false)
+    val isSubmittingRequest: StateFlow<Boolean> = _isSubmittingRequest.asStateFlow()
+
+    private val _isMigrating = MutableStateFlow(false)
+    val isMigrating: StateFlow<Boolean> = _isMigrating.asStateFlow()
+
+    // Cross-tab draft handoff (OCR -> Client / Form / Proposal, Client -> Proposal / Form, Proposal <-> Form)
     private val _pendingClientDraft = MutableStateFlow<ClientRecord?>(null)
     val pendingClientDraft: StateFlow<ClientRecord?> = _pendingClientDraft.asStateFlow()
 
@@ -123,20 +185,141 @@ class DocFlowViewModel(
     fun queueFormDraft(draft: RegistrationForm) { _pendingFormDraft.value = draft }
     fun consumeFormDraft(): RegistrationForm? = _pendingFormDraft.value.also { _pendingFormDraft.value = null }
 
-    // --- OCR ---
+    // --- TEAM ACCESS & ADMIN ---
+
+    fun requestTeamAccess() {
+        viewModelScope.launch {
+            _isSubmittingRequest.value = true
+            repository.submitAccessRequest(currentUserEmail, currentUserName)
+                .onSuccess { _toastMessage.value = "Solicitação enviada para a Secretaria!" }
+                .onFailure { err -> _toastMessage.value = err.message ?: "Erro ao enviar solicitação." }
+            _isSubmittingRequest.value = false
+        }
+    }
+
+    fun inviteBroker(email: String, displayName: String, role: String = "BROKER", onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.saveInvite(email, displayName, role, active = true)
+                .onSuccess {
+                    _toastMessage.value = "Acesso liberado para ${email.trim().lowercase()}!"
+                    onSuccess()
+                }
+                .onFailure { err -> _toastMessage.value = err.message ?: "Erro ao adicionar corretor." }
+        }
+    }
+
+    fun toggleInviteActive(invite: TeamInvite) {
+        viewModelScope.launch {
+            repository.saveInvite(invite.email, invite.displayName, invite.role, active = !invite.active)
+                .onSuccess {
+                    _toastMessage.value = if (!invite.active) "Acesso reativado." else "Acesso desativado."
+                }
+                .onFailure { err -> _toastMessage.value = err.message ?: "Erro ao atualizar acesso." }
+        }
+    }
+
+    fun removeInvite(invite: TeamInvite) {
+        viewModelScope.launch {
+            repository.deleteInvite(invite.email)
+                .onSuccess { _toastMessage.value = "Convite removido." }
+                .onFailure { err -> _toastMessage.value = err.message ?: "Erro ao remover convite." }
+        }
+    }
+
+    fun approveAccessRequest(request: AccessRequest) {
+        viewModelScope.launch {
+            val inviteRes = repository.saveInvite(
+                email = request.email,
+                displayName = request.displayName.ifBlank { request.email.substringBefore("@") },
+                role = "BROKER",
+                active = true
+            )
+            if (inviteRes.isSuccess) {
+                repository.updateAccessRequestStatus(request.uid.ifBlank { request.id }, "APPROVED")
+                _toastMessage.value = "Acesso aprovado para ${request.email}!"
+            } else {
+                _toastMessage.value = inviteRes.exceptionOrNull()?.message ?: "Erro ao aprovar acesso."
+            }
+        }
+    }
+
+    fun rejectAccessRequest(request: AccessRequest) {
+        viewModelScope.launch {
+            repository.updateAccessRequestStatus(request.uid.ifBlank { request.id }, "REJECTED")
+                .onSuccess { _toastMessage.value = "Solicitação recusada." }
+                .onFailure { err -> _toastMessage.value = err.message ?: "Erro ao recusar solicitação." }
+        }
+    }
+
+    fun migrateLegacyData() {
+        viewModelScope.launch {
+            _isMigrating.value = true
+            repository.migrateLegacyUserRecords()
+                .onSuccess { msg -> _toastMessage.value = msg }
+                .onFailure { err -> _toastMessage.value = err.message ?: "Erro ao migrar registros antigos." }
+            _isMigrating.value = false
+        }
+    }
+
+    // --- OCR (Multi-photo & PDF) ---
 
     fun resetOcr() {
         _ocrState.value = OcrProcessState.Idle
-        _previewBitmap.value = null
+        _previewBitmaps.value = emptyList()
+        _queuedOcrPages.value = emptyList()
     }
 
-    fun processImageUri(context: Context, uri: Uri) {
+    fun addOcrUris(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val current = _queuedOcrPages.value.toMutableList()
+        var added = 0
+        uris.forEach { uri ->
+            if (current.size >= MAX_OCR_PAGES) return@forEach
+            val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+            val isPdf = mime == "application/pdf" || uri.toString().lowercase().endsWith(".pdf")
+            val indexLabel = current.size + 1
+            val label = if (isPdf) "PDF #$indexLabel" else "Foto #$indexLabel"
+            current.add(
+                QueuedOcrPage(
+                    id = "${System.currentTimeMillis()}_${indexLabel}_${uri.hashCode()}",
+                    uri = uri,
+                    label = label,
+                    isPdf = isPdf
+                )
+            )
+            added++
+        }
+        _queuedOcrPages.value = current
+        if (added < uris.size) {
+            _toastMessage.value = "Limite máximo de $MAX_OCR_PAGES arquivos/páginas por leitura."
+        }
+    }
+
+    fun removeQueuedOcrPage(id: String) {
+        _queuedOcrPages.value = _queuedOcrPages.value.filterNot { it.id == id }
+    }
+
+    fun processQueuedDocuments(context: Context) {
+        val uris = _queuedOcrPages.value.map { it.uri }
+        if (uris.isEmpty()) {
+            _toastMessage.value = "Adicione pelo menos uma foto ou PDF antes de extrair."
+            return
+        }
+        processDocumentUris(context, uris)
+    }
+
+    fun processDocumentUris(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
         viewModelScope.launch {
             _ocrState.value = OcrProcessState.Processing
             try {
-                val bitmap = ocrService.loadScaledBitmap(context, uri)
-                _previewBitmap.value = bitmap
-                val result = ocrService.extractDocument(bitmap)
+                val bitmaps = ocrService.loadBitmapsFromUris(context, uris, MAX_OCR_PAGES)
+                if (bitmaps.isEmpty()) {
+                    _ocrState.value = OcrProcessState.Error("Não foi possível renderizar os arquivos selecionados.")
+                    return@launch
+                }
+                _previewBitmaps.value = bitmaps
+                val result = ocrService.extractDocuments(bitmaps)
                 result.onSuccess { draft ->
                     val historyResult = repository.saveOcrHistory(
                         OcrScanRecord(
@@ -150,12 +333,12 @@ class DocFlowViewModel(
                     val savedDraft = draft.copy(ocrHistoryId = historyResult.getOrNull().orEmpty())
                     _ocrState.value = OcrProcessState.Success(savedDraft)
                 }.onFailure { err ->
-                    _ocrState.value = OcrProcessState.Error(err.message ?: "Falha ao ler documento.")
+                    _ocrState.value = OcrProcessState.Error(err.message ?: "Falha ao ler documentos.")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _ocrState.value = OcrProcessState.Error(e.localizedMessage ?: "Erro ao abrir imagem.")
+                _ocrState.value = OcrProcessState.Error(e.localizedMessage ?: "Erro ao abrir imagens ou PDF.")
             }
         }
     }

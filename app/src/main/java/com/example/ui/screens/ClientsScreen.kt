@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,15 +51,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.BrazilMasks
 import com.example.core.formatTimestampPtBr
 import com.example.data.model.ClientRecord
+import com.example.data.remote.ViaCepService
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyRecordsState
 import com.example.ui.components.SectionHeader
@@ -67,6 +73,7 @@ import com.example.ui.components.SyncBadge
 import com.example.ui.theme.CeruleanSoft
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.NavyPrimary
+import kotlinx.coroutines.launch
 
 @Composable
 fun ClientsScreen(
@@ -78,6 +85,8 @@ fun ClientsScreen(
     onOpenOcr: () -> Unit,
     onCreateProposalForClient: (ClientRecord) -> Unit,
     onCreateFormForClient: (ClientRecord) -> Unit,
+    isAdmin: Boolean = false,
+    onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -127,6 +136,7 @@ fun ClientsScreen(
                     { onCreateFormForClient(editingClient!!) }
                 },
                 onOpenOcr = onOpenOcr,
+                onNotify = onNotify,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -270,6 +280,13 @@ fun ClientsScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                        if (isAdmin && (client.createdByName.isNotBlank() || client.createdByEmail.isNotBlank())) {
+                                            Text(
+                                                text = "Corretor: ${client.createdByName.ifBlank { client.createdByEmail }}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -308,6 +325,7 @@ fun ClientsScreen(
                                 onCreateProposal = active.id.takeIf { it.isNotBlank() }?.let { { onCreateProposalForClient(active) } },
                                 onCreateForm = active.id.takeIf { it.isNotBlank() }?.let { { onCreateFormForClient(active) } },
                                 onOpenOcr = onOpenOcr,
+                                onNotify = onNotify,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -340,8 +358,12 @@ private fun ClientEditorPane(
     onCreateProposal: (() -> Unit)?,
     onCreateForm: (() -> Unit)?,
     onOpenOcr: () -> Unit,
+    onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scope = rememberCoroutineScope()
+    var isLookingUpCep by remember { mutableStateOf(false) }
+
     var personType by remember(client) { mutableStateOf(client.personType.ifBlank { "PF" }) }
     var name by remember(client) { mutableStateOf(client.name) }
     var tradeName by remember(client) { mutableStateOf(client.tradeName) }
@@ -458,9 +480,12 @@ private fun ClientEditorPane(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = documentNumber,
-                    onValueChange = { documentNumber = it },
+                    onValueChange = {
+                        documentNumber = if (personType == "PJ") BrazilMasks.maskCnpj(it) else BrazilMasks.maskCpf(it)
+                    },
                     label = { Text(if (personType == "PJ") "CNPJ" else "CPF") },
                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1.2f).testTag("client_doc_input")
                 )
@@ -484,8 +509,9 @@ private fun ClientEditorPane(
                 )
                 OutlinedTextField(
                     value = phone,
-                    onValueChange = { phone = it },
+                    onValueChange = { phone = BrazilMasks.maskPhone(it) },
                     label = { Text("Telefone / WhatsApp") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -495,10 +521,37 @@ private fun ClientEditorPane(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = zipCode,
-                    onValueChange = { zipCode = it },
+                    onValueChange = { zipCode = BrazilMasks.maskCep(it) },
                     label = { Text("CEP") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                isLookingUpCep = true
+                                scope.launch {
+                                    ViaCepService.lookup(zipCode)
+                                        .onSuccess { res ->
+                                            zipCode = res.zipCode
+                                            if (res.street.isNotBlank()) street = res.street
+                                            if (res.neighborhood.isNotBlank()) neighborhood = res.neighborhood
+                                            if (res.city.isNotBlank()) city = res.city
+                                            if (res.state.isNotBlank()) state = res.state
+                                            onNotify("Endereço preenchido pelo ViaCEP!")
+                                        }
+                                        .onFailure { err ->
+                                            onNotify(err.message ?: "CEP não encontrado.")
+                                        }
+                                    isLookingUpCep = false
+                                }
+                            },
+                            enabled = !isLookingUpCep
+                        ) {
+                            if (isLookingUpCep) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.Outlined.Search, contentDescription = "Buscar CEP")
+                        }
+                    },
                     singleLine = true,
-                    modifier = Modifier.weight(0.9f)
+                    modifier = Modifier.weight(1.05f)
                 )
                 OutlinedTextField(
                     value = street,

@@ -29,6 +29,8 @@ data class ClientRecord(
     val source: String = "MANUAL",
     val externalId: String = "",
     val syncStatus: String = "LOCAL",
+    val createdByEmail: String = "",
+    val createdByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -130,10 +132,96 @@ data class CommercialProposal(
     val status: String = "RASCUNHO",
     // Seção 04 — Observações e Condições Especiais
     val notes: String = "",
+    // Assinaturas digitais (PNG Base64 compacto)
+    val signatureProponent1Base64: String = "",
+    val signatureProponent2Base64: String = "",
+    val signatureBrokerBase64: String = "",
     val externalId: String = "",
     val syncStatus: String = "LOCAL",
+    val createdByEmail: String = "",
+    val createdByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toRegistrationForm(): RegistrationForm {
+        val p1 = if (proponent1.hasAnyData()) proponent1 else ProponentData(fullName = clientName, cpf = clientDocument)
+        val b1 = p1.toBuyerProfile()
+        val b2 = if (proponent2.hasAnyData()) proponent2.toBuyerProfile() else BuyerProfile()
+        return RegistrationForm(
+            personType = "PF",
+            clientId = clientId,
+            fullNameOrCompany = b1.fullName,
+            cpfOrCnpj = b1.cpf,
+            rgOrIe = listOfNotNull(b1.rg.takeIf { it.isNotBlank() }, b1.rgIssuer.takeIf { it.isNotBlank() }).joinToString(" "),
+            birthOrFoundingDate = b1.birthDate,
+            nationalityOrSegment = b1.nationality,
+            maritalStatusOrTaxRegime = b1.maritalStatus,
+            professionOrLegalNature = b1.profession,
+            email = b1.email,
+            phone = b1.mobilePhone,
+            fullAddress = b1.fullAddressLine(),
+            zipCode = b1.zipCode,
+            cityState = b1.cityStateLine(),
+            observations = notes,
+            enterprise = enterprise,
+            tower = towerBlock,
+            unit = unit,
+            brokerName = broker1,
+            managerName = manager1,
+            buyer1 = b1,
+            buyer2 = b2,
+            creditAnalysis = CreditAnalysisData(
+                propertyAddress = enterprise,
+                propertyComplement = listOfNotNull(towerBlock.takeIf { it.isNotBlank() }, unit.takeIf { it.isNotBlank() }?.let { "Unid. $it" }).joinToString(" • "),
+                saleValue = if (totalValue > 0.0) String.format(java.util.Locale("pt", "BR"), "%.2f", totalValue) else "",
+                signatureDate = proposalDate
+            ),
+            signatureBuyer1Base64 = signatureProponent1Base64,
+            signatureBuyer2Base64 = signatureProponent2Base64,
+            status = "PENDENTE",
+            syncStatus = "LOCAL"
+        )
+    }
+}
+
+private fun ProponentData.toBuyerProfile(): BuyerProfile {
+    val parts = cityState.split("/").map { it.trim() }
+    val numParts = numberComplement.split("/").map { it.trim() }
+    val rgParts = rgIssuer.trim().split(" ", limit = 2)
+    return BuyerProfile(
+        fullName = fullName.trim(),
+        cpf = cpf.trim(),
+        rg = rgParts.getOrNull(0).orEmpty(),
+        rgIssuer = rgParts.getOrNull(1).orEmpty(),
+        birthDate = birthDate.trim(),
+        maritalStatus = maritalStatus.trim(),
+        profession = profession.trim(),
+        address = address.trim(),
+        number = numParts.getOrNull(0).orEmpty(),
+        complement = numParts.getOrNull(1).orEmpty(),
+        neighborhood = neighborhood.trim(),
+        city = parts.getOrNull(0).orEmpty(),
+        state = parts.getOrNull(1).orEmpty().uppercase().take(2),
+        zipCode = zipCode.trim(),
+        mobilePhone = phone.trim(),
+        email = email.trim()
+    )
+}
+
+private fun BuyerProfile.toProponentData(): ProponentData = ProponentData(
+    fullName = fullName.trim(),
+    cpf = cpf.trim(),
+    rgIssuer = listOfNotNull(rg.takeIf { it.isNotBlank() }, rgIssuer.takeIf { it.isNotBlank() }).joinToString(" "),
+    phone = mobilePhone.ifBlank { homePhone }.trim(),
+    email = email.trim(),
+    birthDate = birthDate.trim(),
+    maritalStatus = maritalStatus.trim(),
+    profession = profession.trim(),
+    address = address.trim(),
+    numberComplement = listOfNotNull(number.takeIf { it.isNotBlank() }, complement.takeIf { it.isNotBlank() }).joinToString(" / "),
+    neighborhood = neighborhood.trim(),
+    cityState = cityStateLine(),
+    zipCode = zipCode.trim()
 )
 
 @Keep
@@ -295,7 +383,20 @@ data class BuyerProfile(
     val ref1Name: String = "",
     val ref1Phone: String = "",
     val ref2Name: String = "",
-    val ref2Phone: String = ""
+    val ref2Phone: String = "",
+    // Campos específicos R&J Imóveis (Ficha Cadastral Financiamento)
+    val propertyRegime: String = "", // Com. Parcial / Com. Total / Separação Total / Outros
+    val recadoPhone: String = "",
+    val facebook: String = "",
+    val instagram: String = "",
+    val secondaryEmail: String = "",
+    val isCompanyOwner: String = "", // Sim / Não
+    val workZipCode: String = "",
+    val serviceTime: String = "",
+    val otherIncomeValue: String = "",
+    val otherIncomeSource: String = "",
+    val otherIncomeConfirmation: String = "",
+    val relationshipToProponent1: String = "" // Cônjuge / União Estável / Noivo(a) / Outros
 ) {
     fun hasAnyData(): Boolean = fullName.isNotBlank() || cpf.isNotBlank()
 
@@ -378,7 +479,19 @@ data class BuyerProfile(
         "ref1Name" to ref1Name.trim().take(120),
         "ref1Phone" to ref1Phone.trim().take(30),
         "ref2Name" to ref2Name.trim().take(120),
-        "ref2Phone" to ref2Phone.trim().take(30)
+        "ref2Phone" to ref2Phone.trim().take(30),
+        "propertyRegime" to propertyRegime.trim().take(40),
+        "recadoPhone" to recadoPhone.trim().take(30),
+        "facebook" to facebook.trim().take(100),
+        "instagram" to instagram.trim().take(100),
+        "secondaryEmail" to secondaryEmail.trim().take(160),
+        "isCompanyOwner" to isCompanyOwner.trim().take(10),
+        "workZipCode" to workZipCode.trim().take(20),
+        "serviceTime" to serviceTime.trim().take(40),
+        "otherIncomeValue" to otherIncomeValue.trim().take(40),
+        "otherIncomeSource" to otherIncomeSource.trim().take(120),
+        "otherIncomeConfirmation" to otherIncomeConfirmation.trim().take(160),
+        "relationshipToProponent1" to relationshipToProponent1.trim().take(40)
     )
 }
 
@@ -421,6 +534,76 @@ data class AttorneyData(
         "mobilePhone" to mobilePhone.trim().take(30),
         "workPhone" to workPhone.trim().take(30),
         "email" to email.trim().take(160)
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CreditAnalysisData(
+    // Seção 03 — Dados para Análise de Crédito
+    val usedFgtsBefore: String = "", // Sim / Não
+    val receivedFgtsSubsidy: String = "", // Sim / Não
+    val ownsPropertyOrFraction: String = "", // Sim / Não
+    val fraction1Percent: String = "",
+    val fraction1Address: String = "",
+    val fraction2Percent: String = "",
+    val fraction2Address: String = "",
+    val otherAssets: String = "",
+    // Imóvel pretendido
+    val propertyAddress: String = "",
+    val propertyComplement: String = "",
+    val propertyNeighborhood: String = "",
+    val propertyCity: String = "",
+    val propertyState: String = "",
+    val parkingSpaces: String = "",
+    // Seção 04 — Valores da Operação
+    val saleValue: String = "", // 1 - Valor de venda (2+4+5)
+    val downPayment: String = "", // 2 - Entrada (rec. próprios)
+    val willUseFgts: String = "", // 3 - Utilizará FGTS? (Sim / Não)
+    val fgtsAmount: String = "", // 4 - Valor FGTS a utilizar
+    val financingAmount: String = "", // 5 - Valor do financiamento
+    val termYears: String = "", // Prazo (anos)
+    val amortizationSystem: String = "", // Tabela Price / SAC
+    // Seção 05 — Local e Data
+    val signatureCity: String = "",
+    val signatureDate: String = "",
+    // Vínculo do 2º proponente (cabeçalho da Seção 02)
+    val secondProponentRelation: String = "" // Cônjuge / União Estável / Noivo(a) / Outros
+) {
+    fun hasAnyData(): Boolean = listOf(
+        usedFgtsBefore, receivedFgtsSubsidy, ownsPropertyOrFraction,
+        fraction1Percent, fraction1Address, fraction2Percent, fraction2Address,
+        otherAssets, propertyAddress, propertyComplement, propertyNeighborhood,
+        propertyCity, propertyState, parkingSpaces, saleValue, downPayment,
+        willUseFgts, fgtsAmount, financingAmount, termYears, amortizationSystem,
+        signatureCity, signatureDate, secondProponentRelation
+    ).any { it.isNotBlank() }
+
+    fun toMap(): Map<String, Any> = mapOf(
+        "usedFgtsBefore" to usedFgtsBefore.trim().take(10),
+        "receivedFgtsSubsidy" to receivedFgtsSubsidy.trim().take(10),
+        "ownsPropertyOrFraction" to ownsPropertyOrFraction.trim().take(10),
+        "fraction1Percent" to fraction1Percent.trim().take(20),
+        "fraction1Address" to fraction1Address.trim().take(200),
+        "fraction2Percent" to fraction2Percent.trim().take(20),
+        "fraction2Address" to fraction2Address.trim().take(200),
+        "otherAssets" to otherAssets.trim().take(500),
+        "propertyAddress" to propertyAddress.trim().take(200),
+        "propertyComplement" to propertyComplement.trim().take(100),
+        "propertyNeighborhood" to propertyNeighborhood.trim().take(100),
+        "propertyCity" to propertyCity.trim().take(100),
+        "propertyState" to propertyState.trim().take(20),
+        "parkingSpaces" to parkingSpaces.trim().take(20),
+        "saleValue" to saleValue.trim().take(40),
+        "downPayment" to downPayment.trim().take(40),
+        "willUseFgts" to willUseFgts.trim().take(10),
+        "fgtsAmount" to fgtsAmount.trim().take(40),
+        "financingAmount" to financingAmount.trim().take(40),
+        "termYears" to termYears.trim().take(20),
+        "amortizationSystem" to amortizationSystem.trim().take(30),
+        "signatureCity" to signatureCity.trim().take(100),
+        "signatureDate" to signatureDate.trim().take(30),
+        "secondProponentRelation" to secondProponentRelation.trim().take(40)
     )
 }
 
@@ -472,9 +655,83 @@ data class RegistrationForm(
     val buyer1: BuyerProfile = BuyerProfile(),
     val buyer2: BuyerProfile = BuyerProfile(),
     val attorney: AttorneyData = AttorneyData(),
+    // Seções 03, 04 e 05 — R&J Imóveis (Análise de Crédito & Valores da Operação)
+    val creditAnalysis: CreditAnalysisData = CreditAnalysisData(),
     val signatureDateText: String = "",
+    // Assinaturas digitais (PNG Base64 compacto)
+    val signatureBuyer1Base64: String = "",
+    val signatureBuyer2Base64: String = "",
     val externalId: String = "",
     val syncStatus: String = "LOCAL",
+    val createdByEmail: String = "",
+    val createdByName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCommercialProposal(proposalNumber: String, proposalDate: String): CommercialProposal {
+        val p1 = if (buyer1.hasAnyData()) buyer1.toProponentData() else ProponentData(
+            fullName = fullNameOrCompany,
+            cpf = cpfOrCnpj,
+            rgIssuer = rgOrIe,
+            phone = phone,
+            email = email,
+            address = fullAddress,
+            cityState = cityState,
+            zipCode = zipCode
+        )
+        val p2 = if (buyer2.hasAnyData()) buyer2.toProponentData() else ProponentData()
+        val autoTitle = listOfNotNull(
+            enterprise.takeIf { it.isNotBlank() },
+            unit.takeIf { it.isNotBlank() }?.let { "Unid. $it" }
+        ).joinToString(" — ").ifBlank {
+            if (p1.fullName.isNotBlank()) "Proposta — ${p1.fullName}" else "Nova Proposta Comercial"
+        }
+        return CommercialProposal(
+            proposalNumber = proposalNumber,
+            proposalDate = proposalDate,
+            clientId = clientId,
+            clientName = p1.fullName,
+            clientDocument = p1.cpf,
+            title = autoTitle,
+            enterprise = enterprise,
+            unit = unit,
+            towerBlock = tower,
+            broker1 = brokerName,
+            manager1 = managerName,
+            proponent1 = p1,
+            proponent2 = p2,
+            signatureProponent1Base64 = signatureBuyer1Base64,
+            signatureProponent2Base64 = signatureBuyer2Base64,
+            items = listOf(ProposalItem(description = "Ato / Sinal", quantity = 1.0, unitPrice = 0.0, dueDate = "")),
+            paymentTerms = "Conforme fluxo de pagamento",
+            validityDays = 15L,
+            notes = observations,
+            status = "RASCUNHO",
+            syncStatus = "LOCAL"
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class TeamInvite(
+    @DocumentId val id: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val role: String = "BROKER", // ADMIN / BROKER
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AccessRequest(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val status: String = "PENDING", // PENDING / APPROVED / REJECTED
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -547,6 +804,7 @@ data class OcrExtractionDraft(
     val bankName: String = "",
     val bankAgency: String = "",
     val bankAccount: String = "",
+    val detectedDocs: List<String> = emptyList(),
     val rawText: String = "",
     val confidenceNote: String = ""
 ) {
@@ -653,7 +911,7 @@ data class OcrExtractionDraft(
             observations = "Pré-preenchido via OCR ($documentType).",
             status = "PENDENTE",
             buyer1 = buyer,
-            attachedDocs = autoChecklistFor(documentType),
+            attachedDocs = (detectedDocs + autoChecklistFor(documentType)).distinct(),
             syncStatus = "LOCAL"
         )
     }

@@ -112,13 +112,45 @@
         "buyer2": { "type": "object", "description": "Perfil completo do 2º Comprador (BuyerProfile)" },
         "attorney": { "type": "object", "description": "Dados do Procurador (AttorneyData)" },
         "signatureDateText": { "type": "string" },
+        "signatureBuyer1Base64": { "type": "string", "description": "Assinatura digital 1º comprador (PNG Base64)" },
+        "signatureBuyer2Base64": { "type": "string", "description": "Assinatura digital 2º comprador (PNG Base64)" },
         "status": { "type": "string", "enum": ["PENDENTE", "EM_ANALISE", "APROVADA", "AJUSTES"] },
         "externalId": { "type": "string" },
         "syncStatus": { "type": "string", "enum": ["LOCAL", "SYNCED", "ERROR"] },
+        "createdByEmail": { "type": "string" },
+        "createdByName": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
       },
       "required": ["userId", "personType", "fullNameOrCompany", "cpfOrCnpj", "status", "syncStatus", "createdAt", "updatedAt"]
+    },
+    "TeamInvite": {
+      "title": "TeamInvite",
+      "description": "Corretores/membros autorizados pela secretaria admin.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "BROKER"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Solicitações de acesso enviadas por corretores aguardando liberação.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "status", "createdAt", "updatedAt"]
     },
     "OcrScanRecord": {
       "title": "OcrScanRecord",
@@ -160,17 +192,37 @@
     }
   },
   "firestore": {
+    "/teams/rej-imoveis/invites/{emailKey}": {
+      "schema": { "$ref": "TeamInvite" },
+      "description": "Allowlist de corretores autorizados pela secretaria admin."
+    },
+    "/teams/rej-imoveis/accessRequests/{reqUid}": {
+      "schema": { "$ref": "AccessRequest" },
+      "description": "Solicitações de acesso de novos corretores."
+    },
+    "/teams/rej-imoveis/clients/{clientId}": {
+      "schema": { "$ref": "ClientRecord" },
+      "description": "Clientes compartilhados da equipe (admin vê tudo, corretor vê seus registros)."
+    },
+    "/teams/rej-imoveis/proposals/{proposalId}": {
+      "schema": { "$ref": "CommercialProposal" },
+      "description": "Propostas comerciais REJ Imóveis da equipe."
+    },
+    "/teams/rej-imoveis/registrationForms/{formId}": {
+      "schema": { "$ref": "RegistrationForm" },
+      "description": "Fichas cadastrais Plano&Plano da equipe."
+    },
     "/users/{userId}/clients/{clientId}": {
       "schema": { "$ref": "ClientRecord" },
-      "description": "Cadastros de clientes isolados por usuário."
+      "description": "Cadastros legados isolados por usuário."
     },
     "/users/{userId}/proposals/{proposalId}": {
       "schema": { "$ref": "CommercialProposal" },
-      "description": "Propostas comerciais isoladas por usuário."
+      "description": "Propostas legadas isoladas por usuário."
     },
     "/users/{userId}/registrationForms/{formId}": {
       "schema": { "$ref": "RegistrationForm" },
-      "description": "Fichas cadastrais completas isoladas por usuário."
+      "description": "Fichas cadastrais legadas isoladas por usuário."
     },
     "/users/{userId}/ocrHistory/{ocrId}": {
       "schema": { "$ref": "OcrScanRecord" },

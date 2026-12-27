@@ -4,31 +4,41 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.People
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +47,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -58,6 +69,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -69,8 +81,11 @@ import com.example.core.UiState
 import com.example.core.configureAppCheck
 import com.example.data.auth.authStateFlow
 import com.example.data.auth.signOutUser
+import com.example.data.model.AccessRequest
+import com.example.data.model.BuyerProfile
 import com.example.data.model.ClientRecord
 import com.example.data.model.CommercialProposal
+import com.example.data.model.ProponentData
 import com.example.data.model.RegistrationForm
 import com.example.data.remote.ExternalDbSyncService
 import com.example.data.remote.OcrExtractorService
@@ -84,13 +99,19 @@ import com.example.ui.screens.FormsScreen
 import com.example.ui.screens.IntegrationsSheet
 import com.example.ui.screens.OcrScannerScreen
 import com.example.ui.screens.ProposalsScreen
+import com.example.ui.screens.TeamScreen
+import com.example.ui.theme.CeruleanSoft
 import com.example.ui.theme.DocFlowTheme
 import com.example.ui.theme.NavyPrimary
 import com.example.ui.theme.SkyGlow
 import com.example.viewmodel.DocFlowViewModel
+import com.example.viewmodel.TeamAccessState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -112,13 +133,15 @@ private enum class AppTab(
     val route: String,
     val label: String,
     val iconOutlined: ImageVector,
-    val iconFilled: ImageVector
+    val iconFilled: ImageVector,
+    val adminOnly: Boolean = false
 ) {
     HOME("dashboard", "Início", Icons.Outlined.Home, Icons.Filled.Home),
     CLIENTS("clients", "Clientes", Icons.Outlined.People, Icons.Filled.People),
     OCR("ocr", "OCR", Icons.Outlined.DocumentScanner, Icons.Filled.DocumentScanner),
     PROPOSALS("proposals", "Propostas", Icons.Outlined.Description, Icons.Filled.Description),
-    FORMS("forms", "Fichas", Icons.Outlined.Assignment, Icons.Filled.Assignment)
+    FORMS("forms", "Fichas", Icons.Outlined.Assignment, Icons.Filled.Assignment),
+    TEAM("team", "Equipe", Icons.Outlined.Groups, Icons.Filled.Groups, adminOnly = true)
 }
 
 @Composable
@@ -130,6 +153,8 @@ private fun AppNavigation() {
     if (user == null) {
         AuthScreen(onAuthSuccess = { /* AuthStateListener updates state automatically */ })
     } else {
+        val email = user.email.orEmpty()
+        val displayName = user.displayName ?: email
         key(user.uid) {
             val viewModel: DocFlowViewModel = viewModel(
                 key = user.uid,
@@ -144,15 +169,156 @@ private fun AppNavigation() {
                             repository = DocFlowRepository(db),
                             ocrService = OcrExtractorService(),
                             syncService = ExternalDbSyncService(app),
-                            currentUserId = user.uid
+                            currentUserId = user.uid,
+                            currentUserEmail = email,
+                            currentUserName = displayName
                         )
                     }
                 }
             )
-            DocFlowWorkspace(
-                userName = user.displayName ?: user.email.orEmpty(),
+            DocFlowAccessGate(
+                userName = displayName,
+                userEmail = email,
                 viewModel = viewModel
             )
+        }
+    }
+}
+
+@Composable
+private fun DocFlowAccessGate(
+    userName: String,
+    userEmail: String,
+    viewModel: DocFlowViewModel
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val accessState by viewModel.teamAccessState.collectAsStateWithLifecycle()
+    val isSubmitting by viewModel.isSubmittingRequest.collectAsStateWithLifecycle()
+    val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    when (val state = accessState) {
+        is TeamAccessState.Checking -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                LoadingStateBox("Verificando acesso à equipe R&J Imóveis...")
+            }
+        }
+        is TeamAccessState.Allowed -> {
+            DocFlowWorkspace(userName = userName, viewModel = viewModel)
+        }
+        is TeamAccessState.Restricted -> {
+            LaunchedEffect(toastMessage) {
+                val msg = toastMessage
+                if (!msg.isNullOrBlank()) {
+                    snackbarHostState.showSnackbar(msg)
+                    viewModel.consumeToast()
+                }
+            }
+            RestrictedAccessScreen(
+                userEmail = userEmail,
+                pendingRequest = state.pendingRequest,
+                isSubmitting = isSubmitting,
+                snackbarHostState = snackbarHostState,
+                onRequestAccess = { viewModel.requestTeamAccess() },
+                onSignOut = { signOutUser(credentialManager, scope) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RestrictedAccessScreen(
+    userEmail: String,
+    pendingRequest: AccessRequest?,
+    isSubmitting: Boolean,
+    snackbarHostState: SnackbarHostState,
+    onRequestAccess: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(24.dp),
+                tonalElevation = 2.dp,
+                modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Surface(
+                        color = CeruleanSoft,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.size(64.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = NavyPrimary,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        "Acesso restrito à equipe",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = when (pendingRequest?.status) {
+                            "PENDING" -> "Sua solicitação para $userEmail está aguardando aprovação da Secretaria (secretaria.rej@gmail.com)."
+                            "REJECTED" -> "Sua solicitação anterior para $userEmail foi recusada. Caso necessário, solicite novamente."
+                            else -> "O e-mail $userEmail ainda não está liberado na equipe R&J Imóveis. Envie uma solicitação para a Secretaria liberar seu acesso."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    if (pendingRequest?.status != "PENDING") {
+                        Button(
+                            onClick = onRequestAccess,
+                            enabled = !isSubmitting,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("request_access_button")
+                        ) {
+                            if (isSubmitting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (isSubmitting) "Enviando..." else "Solicitar acesso à Secretaria")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("restricted_sign_out_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Logout, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Trocar conta Google")
+                    }
+                }
+            }
         }
     }
 }
@@ -168,6 +334,10 @@ private fun DocFlowWorkspace(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val availableTabs = remember(viewModel.isAdmin) {
+        AppTab.entries.filter { !it.adminOnly || viewModel.isAdmin }
+    }
+
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showIntegrations by remember { mutableStateOf(false) }
 
@@ -176,10 +346,14 @@ private fun DocFlowWorkspace(
     val formsState by viewModel.formsState.collectAsStateWithLifecycle()
     val ocrHistoryState by viewModel.ocrHistoryState.collectAsStateWithLifecycle()
     val integrationsState by viewModel.integrationsState.collectAsStateWithLifecycle()
+    val invitesState by viewModel.invitesState.collectAsStateWithLifecycle()
+    val accessRequestsState by viewModel.accessRequestsState.collectAsStateWithLifecycle()
     val ocrProcessState by viewModel.ocrState.collectAsStateWithLifecycle()
-    val previewBitmap by viewModel.previewBitmap.collectAsStateWithLifecycle()
+    val previewBitmaps by viewModel.previewBitmaps.collectAsStateWithLifecycle()
+    val queuedOcrPages by viewModel.queuedOcrPages.collectAsStateWithLifecycle()
     val syncFeedback by viewModel.syncFeedback.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val isMigrating by viewModel.isMigrating.collectAsStateWithLifecycle()
     val pendingClientDraft by viewModel.pendingClientDraft.collectAsStateWithLifecycle()
     val pendingProposalDraft by viewModel.pendingProposalDraft.collectAsStateWithLifecycle()
     val pendingFormDraft by viewModel.pendingFormDraft.collectAsStateWithLifecycle()
@@ -197,6 +371,8 @@ private fun DocFlowWorkspace(
     val formsList = (formsState as? UiState.Success)?.data.orEmpty()
     val ocrHistoryList = (ocrHistoryState as? UiState.Success)?.data.orEmpty()
     val integrationsList = (integrationsState as? UiState.Success)?.data.orEmpty()
+    val invitesList = (invitesState as? UiState.Success)?.data.orEmpty()
+    val accessRequestsList = (accessRequestsState as? UiState.Success)?.data.orEmpty()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -208,7 +384,7 @@ private fun DocFlowWorkspace(
                 TopAppBar(
                     title = {
                         Text(
-                            text = "DocFlow",
+                            text = if (viewModel.isAdmin) "DocFlow • Admin" else "DocFlow",
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                         )
                     },
@@ -226,9 +402,7 @@ private fun DocFlowWorkspace(
                             )
                         }
                         IconButton(
-                            onClick = {
-                                signOutUser(credentialManager, scope)
-                            },
+                            onClick = { signOutUser(credentialManager, scope) },
                             modifier = Modifier.testTag("sign_out_button")
                         ) {
                             Icon(
@@ -242,7 +416,7 @@ private fun DocFlowWorkspace(
             bottomBar = {
                 if (!useRail) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        AppTab.entries.forEach { tab ->
+                        availableTabs.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationBarItem(
                                 selected = selected,
@@ -288,7 +462,7 @@ private fun DocFlowWorkspace(
                         },
                         modifier = Modifier.fillMaxHeight()
                     ) {
-                        AppTab.entries.forEach { tab ->
+                        availableTabs.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
@@ -352,7 +526,7 @@ private fun DocFlowWorkspace(
                                     onDeleteClient = { id -> viewModel.deleteClient(id) },
                                     onOpenOcr = { currentTab = AppTab.OCR },
                                     onCreateProposalForClient = { client ->
-                                        val today = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale("pt", "BR")).format(java.util.Date())
+                                        val today = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date())
                                         viewModel.queueProposalDraft(
                                             CommercialProposal(
                                                 proposalNumber = "PROP-2026-${(proposalsList.size + 1).toString().padStart(3, '0')}",
@@ -361,7 +535,7 @@ private fun DocFlowWorkspace(
                                                 clientName = client.name,
                                                 clientDocument = client.documentNumber,
                                                 title = "Proposta para ${client.name}",
-                                                proponent1 = com.example.data.model.ProponentData(
+                                                proponent1 = ProponentData(
                                                     fullName = client.name,
                                                     cpf = client.documentNumber,
                                                     rgIssuer = client.rgOrStateReg,
@@ -399,7 +573,7 @@ private fun DocFlowWorkspace(
                                                     client.city.takeIf { it.isNotBlank() },
                                                     client.state.takeIf { it.isNotBlank() }
                                                 ).joinToString("/"),
-                                                buyer1 = com.example.data.model.BuyerProfile(
+                                                buyer1 = BuyerProfile(
                                                     fullName = client.name,
                                                     cpf = client.documentNumber,
                                                     rg = client.rgOrStateReg,
@@ -416,7 +590,9 @@ private fun DocFlowWorkspace(
                                             )
                                         )
                                         currentTab = AppTab.FORMS
-                                    }
+                                    },
+                                    isAdmin = viewModel.isAdmin,
+                                    onNotify = { msg -> viewModel.notifyUser(msg) }
                                 )
                             }
                         }
@@ -424,9 +600,12 @@ private fun DocFlowWorkspace(
                         AppTab.OCR -> {
                             OcrScannerScreen(
                                 ocrState = ocrProcessState,
-                                previewBitmap = previewBitmap,
+                                previewBitmaps = previewBitmaps,
+                                queuedPages = queuedOcrPages,
                                 history = ocrHistoryList,
-                                onImageSelected = { uri -> viewModel.processImageUri(context, uri) },
+                                onAddUris = { uris -> viewModel.addOcrUris(context, uris) },
+                                onRemoveQueuedPage = { id -> viewModel.removeQueuedOcrPage(id) },
+                                onProcessQueue = { viewModel.processQueuedDocuments(context) },
                                 onDraftChange = { fn -> viewModel.updateOcrDraft(fn) },
                                 onReset = { viewModel.resetOcr() },
                                 onCreateClientFromOcr = { draft ->
@@ -440,7 +619,7 @@ private fun DocFlowWorkspace(
                                     currentTab = AppTab.FORMS
                                 },
                                 onCreateProposalFromOcr = { draft ->
-                                    val today = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale("pt", "BR")).format(java.util.Date())
+                                    val today = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date())
                                     viewModel.markOcrHistoryApplied(draft.ocrHistoryId, "PROPOSAL")
                                     viewModel.queueProposalDraft(
                                         draft.toProposalDraft().copy(
@@ -456,7 +635,7 @@ private fun DocFlowWorkspace(
                                     val nextDraft = if (base != null) {
                                         base.copy(proponent2 = draft.toProponentData())
                                     } else {
-                                        val today = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale("pt", "BR")).format(java.util.Date())
+                                        val today = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date())
                                         CommercialProposal(
                                             proposalNumber = "PROP-2026-${(proposalsList.size + 1).toString().padStart(3, '0')}",
                                             proposalDate = today,
@@ -494,6 +673,12 @@ private fun DocFlowWorkspace(
                                     onSaveProposal = { prop, done -> viewModel.saveProposal(prop, done) },
                                     onDeleteProposal = { id -> viewModel.deleteProposal(id) },
                                     onOpenOcr = { currentTab = AppTab.OCR },
+                                    isAdmin = viewModel.isAdmin,
+                                    onConvertToForm = { proposal ->
+                                        viewModel.queueFormDraft(proposal.toRegistrationForm())
+                                        currentTab = AppTab.FORMS
+                                        viewModel.notifyUser("Dados transferidos para nova Ficha R&J Imóveis!")
+                                    },
                                     onNotify = { msg -> viewModel.notifyUser(msg) }
                                 )
                             }
@@ -511,9 +696,36 @@ private fun DocFlowWorkspace(
                                     onSaveForm = { form, done -> viewModel.saveForm(form, done) },
                                     onDeleteForm = { id -> viewModel.deleteForm(id) },
                                     onOpenOcr = { currentTab = AppTab.OCR },
+                                    isAdmin = viewModel.isAdmin,
+                                    onConvertToProposal = { form ->
+                                        val today = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date())
+                                        val nextNum = "PROP-2026-${(proposalsList.size + 1).toString().padStart(3, '0')}"
+                                        viewModel.queueProposalDraft(form.toCommercialProposal(nextNum, today))
+                                        currentTab = AppTab.PROPOSALS
+                                        viewModel.notifyUser("Dados transferidos para nova Proposta REJ!")
+                                    },
                                     onNotify = { msg -> viewModel.notifyUser(msg) }
                                 )
                             }
+                        }
+
+                        AppTab.TEAM -> {
+                            TeamScreen(
+                                invites = invitesList,
+                                accessRequests = accessRequestsList,
+                                clients = clientsList,
+                                proposals = proposalsList,
+                                forms = formsList,
+                                isMigrating = isMigrating,
+                                onInviteBroker = { email, name, role, done ->
+                                    viewModel.inviteBroker(email, name, role, done)
+                                },
+                                onToggleInviteActive = { invite -> viewModel.toggleInviteActive(invite) },
+                                onRemoveInvite = { invite -> viewModel.removeInvite(invite) },
+                                onApproveRequest = { req -> viewModel.approveAccessRequest(req) },
+                                onRejectRequest = { req -> viewModel.rejectAccessRequest(req) },
+                                onMigrateLegacy = { viewModel.migrateLegacyData() }
+                            )
                         }
                     }
                 }

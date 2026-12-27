@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,23 +28,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -68,6 +75,7 @@ import androidx.core.content.FileProvider
 import com.example.core.formatTimestampPtBr
 import com.example.data.model.OcrExtractionDraft
 import com.example.data.model.OcrScanRecord
+import com.example.data.remote.MAX_OCR_PAGES
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.CeruleanAccent
@@ -79,14 +87,19 @@ import com.example.ui.theme.NavyPrimary
 import com.example.ui.theme.VioletBadge
 import com.example.ui.theme.VioletContainer
 import com.example.viewmodel.OcrProcessState
+import com.example.viewmodel.QueuedOcrPage
 import java.io.File
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OcrScannerScreen(
     ocrState: OcrProcessState,
-    previewBitmap: android.graphics.Bitmap?,
+    previewBitmaps: List<android.graphics.Bitmap>,
+    queuedPages: List<QueuedOcrPage>,
     history: List<OcrScanRecord>,
-    onImageSelected: (Uri) -> Unit,
+    onAddUris: (List<Uri>) -> Unit,
+    onRemoveQueuedPage: (String) -> Unit,
+    onProcessQueue: () -> Unit,
     onDraftChange: ((OcrExtractionDraft) -> OcrExtractionDraft) -> Unit,
     onReset: () -> Unit,
     onCreateClientFromOcr: (OcrExtractionDraft) -> Unit,
@@ -106,7 +119,7 @@ fun OcrScannerScreen(
     ) { success ->
         val uri = tempCameraUri
         if (success && uri != null) {
-            onImageSelected(uri)
+            onAddUris(listOf(uri))
         }
     }
 
@@ -126,13 +139,19 @@ fun OcrScannerScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) launchCamera()
-        else onNotify("Permissão de câmera negada. Você ainda pode selecionar imagens da galeria.")
+        else onNotify("Permissão de câmera negada. Você ainda pode selecionar imagens ou PDFs.")
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) onImageSelected(uri)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_OCR_PAGES)
+    ) { uris ->
+        if (uris.isNotEmpty()) onAddUris(uris)
+    }
+
+    val pdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) onAddUris(uris)
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -166,17 +185,21 @@ fun OcrScannerScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        if (previewBitmap != null) {
-                            Image(
-                                bitmap = previewBitmap.asImageBitmap(),
-                                contentDescription = "Documento capturado para OCR",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(if (isWide) 260.dp else 210.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                            )
+                        if (previewBitmaps.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(previewBitmaps) { bmp ->
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "Página processada no OCR",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(if (isWide) 180.dp else 150.dp)
+                                            .height(if (isWide) 200.dp else 160.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    )
+                                }
+                            }
                         } else {
                             Box(
                                 modifier = Modifier
@@ -195,12 +218,12 @@ fun OcrScannerScreen(
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        "Nenhuma imagem selecionada",
+                                        "Envie até $MAX_OCR_PAGES fotos ou PDFs juntos",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        "Use câmera ou galeria (sem permissão ampla de arquivos)",
+                                        "RG, CNH, Comprovante, Holerite, FGTS e Certidões",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -208,9 +231,38 @@ fun OcrScannerScreen(
                             }
                         }
 
+                        if (queuedPages.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                queuedPages.forEach { page ->
+                                    InputChip(
+                                        selected = true,
+                                        onClick = { onRemoveQueuedPage(page.id) },
+                                        label = { Text(page.label) },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (page.isPdf) Icons.Outlined.PictureAsPdf else Icons.Outlined.PhotoLibrary,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Icon(
+                                                Icons.Outlined.Close,
+                                                contentDescription = "Remover ${page.label}",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
                                 onClick = {
@@ -232,8 +284,8 @@ fun OcrScannerScreen(
                                     .testTag("ocr_camera_button")
                             ) {
                                 Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Câmera")
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Foto", maxLines = 1)
                             }
 
                             OutlinedButton(
@@ -249,12 +301,41 @@ fun OcrScannerScreen(
                                     .testTag("ocr_gallery_button")
                             ) {
                                 Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Galeria")
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Galeria", maxLines = 1)
+                            }
+
+                            OutlinedButton(
+                                onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf", "image/*")) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("ocr_pdf_button")
+                            ) {
+                                Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("PDF", maxLines = 1)
                             }
                         }
 
-                        if (previewBitmap != null || ocrState !is OcrProcessState.Idle) {
+                        if (queuedPages.isNotEmpty()) {
+                            Button(
+                                onClick = onProcessQueue,
+                                enabled = ocrState !is OcrProcessState.Processing,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("ocr_extract_queue_btn")
+                            ) {
+                                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Extrair dados (${queuedPages.size} item(ns))")
+                            }
+                        }
+
+                        if (previewBitmaps.isNotEmpty() || queuedPages.isNotEmpty() || ocrState !is OcrProcessState.Idle) {
                             OutlinedButton(
                                 onClick = onReset,
                                 shape = RoundedCornerShape(12.dp),
@@ -262,7 +343,7 @@ fun OcrScannerScreen(
                             ) {
                                 Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Limpar e ler novo documento")
+                                Text("Limpar e ler novos documentos")
                             }
                         }
                     }
@@ -333,6 +414,24 @@ fun OcrScannerScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         StatusPill(draft.documentType, VioletContainer, VioletBadge)
                                         StatusPill(draft.personType, EmeraldContainer, EmeraldSuccess)
+                                    }
+                                }
+
+                                if (draft.detectedDocs.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            "Checklist detectado automaticamente (${draft.detectedDocs.size}/8):",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = EmeraldSuccess
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            draft.detectedDocs.forEach { doc ->
+                                                StatusPill(doc, EmeraldContainer, EmeraldSuccess)
+                                            }
+                                        }
                                     }
                                 }
 

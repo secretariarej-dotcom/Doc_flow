@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DocFlow Admin — Propostas e Fichas Cadastrais</title>
+  <title>DocFlow Admin — R&amp;J Imóveis</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -14,14 +14,14 @@
   <section id="auth-screen" class="auth-screen">
     <div class="auth-card">
       <div class="brand-mark">
-        <div class="brand-badge">DF</div>
+        <img src="./assets/logo_rej_imoveis.png" alt="R&amp;J Imóveis" class="brand-logo-img" />
         <div>
           <strong style="font-size:18px;color:#0f2942;font-family:'Plus Jakarta Sans',sans-serif;">DocFlow Admin</strong>
-          <div style="font-size:12px;color:#64748b;">REJ Imóveis • Plano&amp;Plano</div>
+          <div style="font-size:12px;color:#64748b;">R&amp;J Imóveis • Financiamento</div>
         </div>
       </div>
-      <h1>Administrar Propostas e Fichas</h1>
-      <p>Entre com a mesma conta Google utilizada no aplicativo DocFlow para visualizar, editar, aprovar e imprimir propostas comerciais e fichas cadastrais em tempo real.</p>
+      <h1>Painel de Equipe e Vendas</h1>
+      <p>Entre com a sua conta Google para administrar propostas comerciais, fichas cadastrais, clientes e o acesso da equipe em tempo real.</p>
 
       <button id="btn-google-login" class="btn btn-primary btn-block" type="button">
         Entrar com Google
@@ -60,14 +60,32 @@
     </div>
   </section>
 
+  <!-- Restricted Access Gate (Uninvited / Inactive Brokers) -->
+  <section id="access-gate-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="brand-mark">
+        <img src="./assets/logo_rej_imoveis.png" alt="R&amp;J Imóveis" class="brand-logo-img" />
+        <div>
+          <strong style="font-size:18px;color:#0f2942;font-family:'Plus Jakarta Sans',sans-serif;">DocFlow Equipe</strong>
+          <div style="font-size:12px;color:#64748b;" id="gate-user-email"></div>
+        </div>
+      </div>
+      <h1 id="gate-title">Acesso restrito à equipe</h1>
+      <p id="gate-message">Sua conta ainda não está liberada na equipe R&amp;J Imóveis. Envie uma solicitação para a secretaria aprovar o seu acesso.</p>
+      <div id="gate-status-badge" class="hidden" style="margin-bottom:16px;"></div>
+      <button id="btn-request-access" class="btn btn-accent btn-block" type="button">Solicitar acesso à secretaria</button>
+      <button id="btn-gate-logout" class="btn btn-outline btn-block" type="button" style="margin-top:10px;">Sair da conta</button>
+    </div>
+  </section>
+
   <!-- Main Workspace -->
   <div id="app-shell" class="app-shell hidden">
     <aside class="sidebar">
       <div class="brand-mark">
-        <div class="brand-badge">DF</div>
+        <img src="./assets/logo_rej_imoveis.png" alt="R&amp;J Imóveis" class="brand-logo-img sidebar-logo" />
         <div>
           <div class="brand-title">DocFlow Admin</div>
-          <div class="brand-sub">Painel Web Integrado</div>
+          <div class="brand-sub" id="sidebar-role-label">Equipe R&amp;J</div>
         </div>
       </div>
 
@@ -80,12 +98,16 @@
           <span class="nav-count" id="nav-count-proposals">0</span>
         </button>
         <button class="nav-btn" data-view="forms" type="button">
-          <span>Fichas Plano&amp;Plano</span>
+          <span>Fichas R&amp;J</span>
           <span class="nav-count" id="nav-count-forms">0</span>
         </button>
         <button class="nav-btn" data-view="clients" type="button">
           <span>Clientes</span>
           <span class="nav-count" id="nav-count-clients">0</span>
+        </button>
+        <button class="nav-btn hidden" id="nav-team-btn" data-view="team" type="button">
+          <span>Equipe</span>
+          <span class="nav-count" id="nav-count-requests">0</span>
         </button>
       </nav>
 
@@ -103,7 +125,7 @@
       <header class="topbar">
         <div>
           <h2 id="page-title">Visão Geral</h2>
-          <div class="topbar-sub" id="page-subtitle">Sincronização em tempo real com o Firestore do DocFlow</div>
+          <div class="topbar-sub" id="page-subtitle">Sincronização em tempo real com o workspace da equipe</div>
         </div>
         <div class="topbar-actions">
           <button id="btn-export-csv" class="btn btn-outline btn-sm" type="button">Exportar CSV</button>
@@ -160,7 +182,7 @@
         <section id="view-proposals" class="hidden">
           <div class="panel">
             <div class="toolbar">
-              <input id="proposal-search" class="search-input" type="text" placeholder="Buscar por número, empreendimento, unidade ou cliente..." />
+              <input id="proposal-search" class="search-input" type="text" placeholder="Buscar por número, empreendimento, unidade, cliente ou corretor..." />
               <select id="proposal-status-filter" style="max-width:190px;">
                 <option value="TODAS">Todos os status</option>
                 <option value="RASCUNHO">Rascunho</option>
@@ -178,7 +200,7 @@
         <section id="view-forms" class="hidden">
           <div class="panel">
             <div class="toolbar">
-              <input id="form-search" class="search-input" type="text" placeholder="Buscar por comprador, CPF/CNPJ, empreendimento ou unidade..." />
+              <input id="form-search" class="search-input" type="text" placeholder="Buscar por proponente, CPF, endereço do imóvel ou corretor..." />
               <select id="form-status-filter" style="max-width:190px;">
                 <option value="TODAS">Todos os status</option>
                 <option value="PENDENTE">Pendente</option>
@@ -202,6 +224,71 @@
             <div class="table-wrap" id="clients-table-wrap"></div>
           </div>
         </section>
+
+        <!-- Team (Admin-only) -->
+        <section id="view-team" class="hidden">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Corretores Ativos</div>
+              <div class="kpi-value" id="kpi-team-active">0</div>
+              <div class="kpi-meta">Com acesso liberado</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Solicitações Pendentes</div>
+              <div class="kpi-value" id="kpi-team-pending">0</div>
+              <div class="kpi-meta">Aguardando aprovação</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Total de Propostas</div>
+              <div class="kpi-value" id="kpi-team-proposals">0</div>
+              <div class="kpi-meta">Produção consolidada da equipe</div>
+            </div>
+          </div>
+
+          <div id="team-requests-panel" class="panel hidden" style="margin-bottom:18px;">
+            <div class="panel-header">
+              <h3>Solicitações de Acesso Pendentes</h3>
+            </div>
+            <div class="table-wrap" id="team-requests-wrap"></div>
+          </div>
+
+          <div class="two-col-grid" style="margin-bottom:18px;">
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Liberar Acesso para Corretor(a)</h3>
+              </div>
+              <form id="invite-form" style="padding:18px 20px;display:grid;gap:12px;">
+                <label class="field">Nome completo
+                  <input id="invite-name" type="text" placeholder="Ex.: Ana Paula Silva" required />
+                </label>
+                <label class="field">E-mail Google do corretor
+                  <input id="invite-email" type="email" placeholder="corretor@gmail.com" required />
+                </label>
+                <label class="field">Perfil
+                  <select id="invite-role">
+                    <option value="BROKER">Corretor(a) — vê apenas os próprios registros</option>
+                    <option value="ADMIN">Secretaria / Admin</option>
+                  </select>
+                </label>
+                <button class="btn btn-primary" type="submit">Adicionar à equipe</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Resumo de Produção por Corretor</h3>
+              </div>
+              <div class="table-wrap" id="team-production-wrap"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Membros Cadastrados</h3>
+            </div>
+            <div class="table-wrap" id="team-invites-wrap"></div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -212,6 +299,7 @@
     <button class="nav-btn" data-view="proposals" type="button">Propostas</button>
     <button class="nav-btn" data-view="forms" type="button">Fichas</button>
     <button class="nav-btn" data-view="clients" type="button">Clientes</button>
+    <button class="nav-btn hidden" id="mobile-nav-team-btn" data-view="team" type="button">Equipe</button>
   </nav>
 
   <!-- Modal Container -->
