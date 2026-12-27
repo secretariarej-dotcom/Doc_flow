@@ -1,0 +1,255 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalMap(data, field) {
+      return !(field in data) || (data[field] is map && data[field].size() <= 80);
+    }
+
+    function isOptionalStringList(data, field, maxItems) {
+      return !(field in data) || (data[field] is list && data[field].size() <= maxItems && (data[field].size() == 0 || data[field][0] is string));
+    }
+
+    function isValidClient(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.personType in ['PF', 'PJ'] &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.documentNumber is string && data.documentNumber.size() <= 32 &&
+        data.source in ['MANUAL', 'OCR', 'EXTERNAL_DB'] &&
+        data.syncStatus in ['LOCAL', 'SYNCED', 'ERROR'] &&
+        isOptionalString(data, 'tradeName', 160) &&
+        isOptionalString(data, 'rgOrStateReg', 60) &&
+        isOptionalString(data, 'email', 160) &&
+        isOptionalString(data, 'phone', 40) &&
+        isOptionalString(data, 'street', 200) &&
+        isOptionalString(data, 'number', 30) &&
+        isOptionalString(data, 'complement', 100) &&
+        isOptionalString(data, 'neighborhood', 100) &&
+        isOptionalString(data, 'city', 100) &&
+        isOptionalString(data, 'state', 40) &&
+        isOptionalString(data, 'zipCode', 20) &&
+        isOptionalString(data, 'notes', 2000) &&
+        isOptionalString(data, 'externalId', 128) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProposal(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.proposalNumber is string && data.proposalNumber.size() >= 1 && data.proposalNumber.size() <= 40 &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.items is list && data.items.size() <= 30 &&
+        (data.items.size() == 0 || data.items[0] is map) &&
+        data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000000 &&
+        data.discount is number && data.discount >= 0 && data.discount <= 1000000000 &&
+        data.totalValue is number && data.totalValue >= 0 && data.totalValue <= 1000000000 &&
+        data.validityDays is int && data.validityDays >= 1 && data.validityDays <= 365 &&
+        data.status in ['RASCUNHO', 'ENVIADA', 'APROVADA', 'RECUSADA'] &&
+        data.syncStatus in ['LOCAL', 'SYNCED', 'ERROR'] &&
+        isOptionalString(data, 'proposalDate', 30) &&
+        isOptionalString(data, 'clientId', 128) &&
+        isOptionalString(data, 'clientDocument', 32) &&
+        isOptionalString(data, 'description', 2000) &&
+        isOptionalString(data, 'enterprise', 160) &&
+        isOptionalString(data, 'unit', 60) &&
+        isOptionalString(data, 'towerBlock', 60) &&
+        isOptionalString(data, 'broker1', 120) &&
+        isOptionalString(data, 'manager1', 120) &&
+        isOptionalString(data, 'broker2', 120) &&
+        isOptionalString(data, 'teamDirector', 120) &&
+        isOptionalMap(data, 'proponent1') &&
+        isOptionalMap(data, 'proponent2') &&
+        isOptionalString(data, 'paymentTerms', 200) &&
+        isOptionalString(data, 'notes', 2000) &&
+        isOptionalString(data, 'externalId', 128) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRegistrationForm(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.personType in ['PF', 'PJ'] &&
+        data.fullNameOrCompany is string && data.fullNameOrCompany.size() >= 1 && data.fullNameOrCompany.size() <= 160 &&
+        data.cpfOrCnpj is string && data.cpfOrCnpj.size() <= 32 &&
+        data.status in ['PENDENTE', 'EM_ANALISE', 'APROVADA', 'AJUSTES'] &&
+        data.syncStatus in ['LOCAL', 'SYNCED', 'ERROR'] &&
+        isOptionalString(data, 'clientId', 128) &&
+        isOptionalString(data, 'rgOrIe', 60) &&
+        isOptionalString(data, 'birthOrFoundingDate', 30) &&
+        isOptionalString(data, 'nationalityOrSegment', 100) &&
+        isOptionalString(data, 'maritalStatusOrTaxRegime', 80) &&
+        isOptionalString(data, 'professionOrLegalNature', 120) &&
+        isOptionalString(data, 'email', 160) &&
+        isOptionalString(data, 'phone', 40) &&
+        isOptionalString(data, 'secondaryPhone', 40) &&
+        isOptionalString(data, 'fullAddress', 300) &&
+        isOptionalString(data, 'zipCode', 20) &&
+        isOptionalString(data, 'cityState', 120) &&
+        isOptionalString(data, 'monthlyIncomeOrRevenue', 60) &&
+        isOptionalString(data, 'creditLimitRequested', 60) &&
+        isOptionalString(data, 'bankName', 100) &&
+        isOptionalString(data, 'bankAgency', 30) &&
+        isOptionalString(data, 'bankAccount', 40) &&
+        isOptionalString(data, 'pixKey', 120) &&
+        isOptionalString(data, 'commercialRef1', 200) &&
+        isOptionalString(data, 'commercialRef2', 200) &&
+        isOptionalString(data, 'observations', 2000) &&
+        isOptionalString(data, 'howFoundEnterprise', 200) &&
+        isOptionalString(data, 'purchaseGoal', 40) &&
+        isOptionalString(data, 'purchaseGoalOther', 100) &&
+        isOptionalStringList(data, 'attachedDocs', 16) &&
+        isOptionalString(data, 'enterprise', 160) &&
+        isOptionalString(data, 'tower', 60) &&
+        isOptionalString(data, 'unit', 60) &&
+        isOptionalString(data, 'salesCompany', 140) &&
+        isOptionalString(data, 'brokerName', 120) &&
+        isOptionalString(data, 'brokerPhone', 40) &&
+        isOptionalString(data, 'managerName', 120) &&
+        isOptionalString(data, 'managerPhone', 40) &&
+        isOptionalMap(data, 'buyer1') &&
+        isOptionalMap(data, 'buyer2') &&
+        isOptionalMap(data, 'attorney') &&
+        isOptionalString(data, 'signatureDateText', 80) &&
+        isOptionalString(data, 'externalId', 128) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidOcrHistory(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.documentType is string && data.documentType.size() >= 1 && data.documentType.size() <= 60 &&
+        data.rawText is string && data.rawText.size() <= 8000 &&
+        isOptionalString(data, 'extractedName', 160) &&
+        isOptionalString(data, 'extractedDocument', 40) &&
+        isOptionalString(data, 'confidenceNote', 200) &&
+        isOptionalString(data, 'appliedTo', 40) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidIntegration(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.providerType in ['REST_API', 'SUPABASE', 'FIREBASE_REST', 'WEBHOOK'] &&
+        data.baseUrl is string && data.baseUrl.size() >= 1 && data.baseUrl.size() <= 300 &&
+        data.clientsEndpoint is string && data.clientsEndpoint.size() >= 1 && data.clientsEndpoint.size() <= 120 &&
+        data.proposalsEndpoint is string && data.proposalsEndpoint.size() >= 1 && data.proposalsEndpoint.size() <= 120 &&
+        data.formsEndpoint is string && data.formsEndpoint.size() >= 1 && data.formsEndpoint.size() <= 120 &&
+        data.autoSyncEnabled is bool &&
+        isOptionalString(data, 'authHeaderName', 80) &&
+        isOptionalString(data, 'lastSyncStatus', 200) &&
+        (!('lastSyncAt' in data) || (data.lastSyncAt is timestamp && data.lastSyncAt <= request.time)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow write: if false;
+
+      match /clients/{clientId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(clientId);
+        allow create: if isOwner(userId) && isValidId(clientId) &&
+          incoming().keys().hasAll(['userId', 'personType', 'name', 'documentNumber', 'source', 'syncStatus', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'personType', 'name', 'tradeName', 'documentNumber', 'rgOrStateReg', 'email', 'phone', 'street', 'number', 'complement', 'neighborhood', 'city', 'state', 'zipCode', 'notes', 'source', 'externalId', 'syncStatus', 'createdAt', 'updatedAt']) &&
+          isValidClient(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(clientId) &&
+          isValidClient(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['personType', 'name', 'tradeName', 'documentNumber', 'rgOrStateReg', 'email', 'phone', 'street', 'number', 'complement', 'neighborhood', 'city', 'state', 'zipCode', 'notes', 'source', 'externalId', 'syncStatus', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(clientId);
+      }
+
+      match /proposals/{proposalId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(proposalId);
+        allow create: if isOwner(userId) && isValidId(proposalId) &&
+          incoming().keys().hasAll(['userId', 'proposalNumber', 'clientName', 'title', 'items', 'subtotal', 'discount', 'totalValue', 'validityDays', 'status', 'syncStatus', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'proposalNumber', 'proposalDate', 'clientId', 'clientName', 'clientDocument', 'title', 'description', 'enterprise', 'unit', 'towerBlock', 'broker1', 'manager1', 'broker2', 'teamDirector', 'proponent1', 'proponent2', 'items', 'subtotal', 'discount', 'totalValue', 'paymentTerms', 'validityDays', 'status', 'notes', 'externalId', 'syncStatus', 'createdAt', 'updatedAt']) &&
+          isValidProposal(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(proposalId) &&
+          isValidProposal(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['proposalNumber', 'proposalDate', 'clientId', 'clientName', 'clientDocument', 'title', 'description', 'enterprise', 'unit', 'towerBlock', 'broker1', 'manager1', 'broker2', 'teamDirector', 'proponent1', 'proponent2', 'items', 'subtotal', 'discount', 'totalValue', 'paymentTerms', 'validityDays', 'status', 'notes', 'externalId', 'syncStatus', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(proposalId);
+      }
+
+      match /registrationForms/{formId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(formId);
+        allow create: if isOwner(userId) && isValidId(formId) &&
+          incoming().keys().hasAll(['userId', 'personType', 'fullNameOrCompany', 'cpfOrCnpj', 'status', 'syncStatus', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'personType', 'clientId', 'fullNameOrCompany', 'cpfOrCnpj', 'rgOrIe', 'birthOrFoundingDate', 'nationalityOrSegment', 'maritalStatusOrTaxRegime', 'professionOrLegalNature', 'email', 'phone', 'secondaryPhone', 'fullAddress', 'zipCode', 'cityState', 'monthlyIncomeOrRevenue', 'creditLimitRequested', 'bankName', 'bankAgency', 'bankAccount', 'pixKey', 'commercialRef1', 'commercialRef2', 'observations', 'howFoundEnterprise', 'purchaseGoal', 'purchaseGoalOther', 'attachedDocs', 'enterprise', 'tower', 'unit', 'salesCompany', 'brokerName', 'brokerPhone', 'managerName', 'managerPhone', 'buyer1', 'buyer2', 'attorney', 'signatureDateText', 'status', 'externalId', 'syncStatus', 'createdAt', 'updatedAt']) &&
+          isValidRegistrationForm(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(formId) &&
+          isValidRegistrationForm(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['personType', 'clientId', 'fullNameOrCompany', 'cpfOrCnpj', 'rgOrIe', 'birthOrFoundingDate', 'nationalityOrSegment', 'maritalStatusOrTaxRegime', 'professionOrLegalNature', 'email', 'phone', 'secondaryPhone', 'fullAddress', 'zipCode', 'cityState', 'monthlyIncomeOrRevenue', 'creditLimitRequested', 'bankName', 'bankAgency', 'bankAccount', 'pixKey', 'commercialRef1', 'commercialRef2', 'observations', 'howFoundEnterprise', 'purchaseGoal', 'purchaseGoalOther', 'attachedDocs', 'enterprise', 'tower', 'unit', 'salesCompany', 'brokerName', 'brokerPhone', 'managerName', 'managerPhone', 'buyer1', 'buyer2', 'attorney', 'signatureDateText', 'status', 'externalId', 'syncStatus', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(formId);
+      }
+
+      match /ocrHistory/{ocrId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(ocrId);
+        allow create: if isOwner(userId) && isValidId(ocrId) &&
+          incoming().keys().hasAll(['userId', 'documentType', 'rawText', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'documentType', 'extractedName', 'extractedDocument', 'rawText', 'confidenceNote', 'appliedTo', 'createdAt', 'updatedAt']) &&
+          isValidOcrHistory(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(ocrId) &&
+          isValidOcrHistory(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['appliedTo', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(ocrId);
+      }
+
+      match /integrations/{integrationId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(integrationId);
+        allow create: if isOwner(userId) && isValidId(integrationId) &&
+          incoming().keys().hasAll(['userId', 'name', 'providerType', 'baseUrl', 'clientsEndpoint', 'proposalsEndpoint', 'formsEndpoint', 'autoSyncEnabled', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'providerType', 'baseUrl', 'authHeaderName', 'clientsEndpoint', 'proposalsEndpoint', 'formsEndpoint', 'autoSyncEnabled', 'lastSyncAt', 'lastSyncStatus', 'createdAt', 'updatedAt']) &&
+          isValidIntegration(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(integrationId) &&
+          isValidIntegration(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'providerType', 'baseUrl', 'authHeaderName', 'clientsEndpoint', 'proposalsEndpoint', 'formsEndpoint', 'autoSyncEnabled', 'lastSyncAt', 'lastSyncStatus', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(integrationId);
+      }
+    }
+  }
+}

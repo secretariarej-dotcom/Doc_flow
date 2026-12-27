@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocFlow Admin — Propostas e Fichas Cadastrais</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Auth View -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="brand-mark">
+        <div class="brand-badge">DF</div>
+        <div>
+          <strong style="font-size:18px;color:#0f2942;font-family:'Plus Jakarta Sans',sans-serif;">DocFlow Admin</strong>
+          <div style="font-size:12px;color:#64748b;">REJ Imóveis • Plano&amp;Plano</div>
+        </div>
+      </div>
+      <h1>Administrar Propostas e Fichas</h1>
+      <p>Entre com a mesma conta Google utilizada no aplicativo DocFlow para visualizar, editar, aprovar e imprimir propostas comerciais e fichas cadastrais em tempo real.</p>
+
+      <button id="btn-google-login" class="btn btn-primary btn-block" type="button">
+        Entrar com Google
+      </button>
+
+      <div id="auth-error" class="auth-error hidden"></div>
+
+      <details class="config-details" id="firebase-config-panel">
+        <summary>Configuração Firebase Web (obrigatória no 1º acesso)</summary>
+        <div class="config-grid">
+          <label class="field">
+            API Key (Web App no Console Firebase)
+            <input id="cfg-api-key" type="password" placeholder="AIza..." autocomplete="off" />
+          </label>
+          <label class="field">
+            App ID (Web App)
+            <input id="cfg-app-id" type="text" placeholder="1:955623577316:web:..." />
+          </label>
+          <label class="field">
+            Auth Domain
+            <input id="cfg-auth-domain" type="text" value="gen-lang-client-0495927154.firebaseapp.com" />
+          </label>
+          <label class="field">
+            Project ID
+            <input id="cfg-project-id" type="text" value="gen-lang-client-0495927154" />
+          </label>
+          <label class="field">
+            Firestore Database ID
+            <input id="cfg-database-id" type="text" value="ai-studio-android-docflow-ca6b3cea-fa73-42ce-b38c-4063fba480d1" />
+          </label>
+          <button id="btn-save-config" class="btn btn-accent btn-sm" type="button">
+            Salvar configuração neste navegador
+          </button>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand-mark">
+        <div class="brand-badge">DF</div>
+        <div>
+          <div class="brand-title">DocFlow Admin</div>
+          <div class="brand-sub">Painel Web Integrado</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Navegação principal">
+        <button class="nav-btn active" data-view="dashboard" type="button">
+          <span>Visão Geral</span>
+        </button>
+        <button class="nav-btn" data-view="proposals" type="button">
+          <span>Propostas REJ</span>
+          <span class="nav-count" id="nav-count-proposals">0</span>
+        </button>
+        <button class="nav-btn" data-view="forms" type="button">
+          <span>Fichas Plano&amp;Plano</span>
+          <span class="nav-count" id="nav-count-forms">0</span>
+        </button>
+        <button class="nav-btn" data-view="clients" type="button">
+          <span>Clientes</span>
+          <span class="nav-count" id="nav-count-clients">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-chip">
+          <strong id="user-name">Usuário</strong>
+          <span id="user-email"></span>
+        </div>
+        <button id="btn-export-json" class="btn btn-ghost-light btn-sm btn-block" type="button">Exportar JSON</button>
+        <button id="btn-logout" class="btn btn-ghost-light btn-sm btn-block" type="button">Sair</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div>
+          <h2 id="page-title">Visão Geral</h2>
+          <div class="topbar-sub" id="page-subtitle">Sincronização em tempo real com o Firestore do DocFlow</div>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-export-csv" class="btn btn-outline btn-sm" type="button">Exportar CSV</button>
+          <button id="btn-new-proposal" class="btn btn-accent btn-sm" type="button">+ Nova Proposta</button>
+          <button id="btn-new-form" class="btn btn-primary btn-sm" type="button">+ Nova Ficha</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- Dashboard -->
+        <section id="view-dashboard">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Propostas Comerciais</div>
+              <div class="kpi-value" id="kpi-proposals-count">0</div>
+              <div class="kpi-meta" id="kpi-proposals-approved">0 aprovada(s)</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Volume em Propostas</div>
+              <div class="kpi-value mono" id="kpi-proposals-value" style="font-size:22px;">R$ 0,00</div>
+              <div class="kpi-meta">Soma dos valores totais</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Fichas Cadastrais</div>
+              <div class="kpi-value" id="kpi-forms-count">0</div>
+              <div class="kpi-meta" id="kpi-forms-pending">0 pendente(s) / em análise</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Clientes Cadastrados</div>
+              <div class="kpi-value" id="kpi-clients-count">0</div>
+              <div class="kpi-meta">PF e PJ sincronizados</div>
+            </div>
+          </div>
+
+          <div class="two-col-grid">
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Últimas Propostas</h3>
+                <button class="btn btn-outline btn-sm" data-goto="proposals" type="button">Ver todas</button>
+              </div>
+              <div class="table-wrap" id="dash-proposals-table"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Últimas Fichas Cadastrais</h3>
+                <button class="btn btn-outline btn-sm" data-goto="forms" type="button">Ver todas</button>
+              </div>
+              <div class="table-wrap" id="dash-forms-table"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Proposals -->
+        <section id="view-proposals" class="hidden">
+          <div class="panel">
+            <div class="toolbar">
+              <input id="proposal-search" class="search-input" type="text" placeholder="Buscar por número, empreendimento, unidade ou cliente..." />
+              <select id="proposal-status-filter" style="max-width:190px;">
+                <option value="TODAS">Todos os status</option>
+                <option value="RASCUNHO">Rascunho</option>
+                <option value="ENVIADA">Enviada</option>
+                <option value="APROVADA">Aprovada</option>
+                <option value="RECUSADA">Recusada</option>
+              </select>
+              <button id="btn-new-proposal-2" class="btn btn-accent" type="button">+ Nova Proposta</button>
+            </div>
+            <div class="table-wrap" id="proposals-table-wrap"></div>
+          </div>
+        </section>
+
+        <!-- Forms -->
+        <section id="view-forms" class="hidden">
+          <div class="panel">
+            <div class="toolbar">
+              <input id="form-search" class="search-input" type="text" placeholder="Buscar por comprador, CPF/CNPJ, empreendimento ou unidade..." />
+              <select id="form-status-filter" style="max-width:190px;">
+                <option value="TODAS">Todos os status</option>
+                <option value="PENDENTE">Pendente</option>
+                <option value="EM_ANALISE">Em análise</option>
+                <option value="APROVADA">Aprovada</option>
+                <option value="AJUSTES">Ajustes</option>
+              </select>
+              <button id="btn-new-form-2" class="btn btn-primary" type="button">+ Nova Ficha</button>
+            </div>
+            <div class="table-wrap" id="forms-table-wrap"></div>
+          </div>
+        </section>
+
+        <!-- Clients -->
+        <section id="view-clients" class="hidden">
+          <div class="panel">
+            <div class="toolbar">
+              <input id="client-search" class="search-input" type="text" placeholder="Buscar por nome, CPF/CNPJ, e-mail ou cidade..." />
+              <button id="btn-new-client" class="btn btn-primary" type="button">+ Novo Cliente</button>
+            </div>
+            <div class="table-wrap" id="clients-table-wrap"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Nav -->
+  <nav id="mobile-nav" class="mobile-nav hidden" aria-label="Navegação móvel">
+    <button class="nav-btn active" data-view="dashboard" type="button">Início</button>
+    <button class="nav-btn" data-view="proposals" type="button">Propostas</button>
+    <button class="nav-btn" data-view="forms" type="button">Fichas</button>
+    <button class="nav-btn" data-view="clients" type="button">Clientes</button>
+  </nav>
+
+  <!-- Modal Container -->
+  <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true"></div>
+
+  <!-- Print / PDF Area -->
+  <div id="print-area" class="print-area"></div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,184 @@
+{
+  "entities": {
+    "ClientRecord": {
+      "title": "ClientRecord",
+      "description": "Cadastro de cliente PF ou PJ pertencente ao usuário autenticado.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID do usuário proprietário" },
+        "personType": { "type": "string", "enum": ["PF", "PJ"] },
+        "name": { "type": "string", "description": "Nome completo ou razão social" },
+        "tradeName": { "type": "string", "description": "Nome fantasia opcional" },
+        "documentNumber": { "type": "string", "description": "CPF ou CNPJ" },
+        "rgOrStateReg": { "type": "string", "description": "RG ou Inscrição Estadual" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "street": { "type": "string" },
+        "number": { "type": "string" },
+        "complement": { "type": "string" },
+        "neighborhood": { "type": "string" },
+        "city": { "type": "string" },
+        "state": { "type": "string" },
+        "zipCode": { "type": "string" },
+        "notes": { "type": "string" },
+        "source": { "type": "string", "enum": ["MANUAL", "OCR", "EXTERNAL_DB"] },
+        "externalId": { "type": "string" },
+        "syncStatus": { "type": "string", "enum": ["LOCAL", "SYNCED", "ERROR"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "personType", "name", "documentNumber", "source", "syncStatus", "createdAt", "updatedAt"]
+    },
+    "CommercialProposal": {
+      "title": "CommercialProposal",
+      "description": "Proposta comercial com itens, valores e status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "proposalNumber": { "type": "string" },
+        "proposalDate": { "type": "string", "description": "Data da proposta (dd/MM/yyyy)" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "clientDocument": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "enterprise": { "type": "string", "description": "Empreendimento" },
+        "unit": { "type": "string", "description": "Unidade" },
+        "towerBlock": { "type": "string", "description": "Torre / Bloco" },
+        "broker1": { "type": "string", "description": "Corretor(a) 01" },
+        "manager1": { "type": "string", "description": "Gerente 01" },
+        "broker2": { "type": "string", "description": "Corretor(a) 02" },
+        "teamDirector": { "type": "string", "description": "Equipe / Diretor" },
+        "proponent1": { "type": "object", "description": "Dados do Titular 01 (ProponentData)" },
+        "proponent2": { "type": "object", "description": "Dados do Titular 02 / Cônjuge (ProponentData)" },
+        "items": { "type": "array", "description": "Lista limitada de até 30 parcelas do fluxo de pagamento (com dueDate)" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "totalValue": { "type": "number" },
+        "paymentTerms": { "type": "string" },
+        "validityDays": { "type": "integer" },
+        "status": { "type": "string", "enum": ["RASCUNHO", "ENVIADA", "APROVADA", "RECUSADA"] },
+        "notes": { "type": "string" },
+        "externalId": { "type": "string" },
+        "syncStatus": { "type": "string", "enum": ["LOCAL", "SYNCED", "ERROR"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "proposalNumber", "clientName", "title", "items", "subtotal", "discount", "totalValue", "validityDays", "status", "syncStatus", "createdAt", "updatedAt"]
+    },
+    "RegistrationForm": {
+      "title": "RegistrationForm",
+      "description": "Ficha cadastral completa modelo Plano&Plano (4 páginas A4) com 1º e 2º comprador, patrimônio, financeiro, FGTS e procurador.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "personType": { "type": "string", "enum": ["PF", "PJ"] },
+        "clientId": { "type": "string" },
+        "fullNameOrCompany": { "type": "string" },
+        "cpfOrCnpj": { "type": "string" },
+        "rgOrIe": { "type": "string" },
+        "birthOrFoundingDate": { "type": "string" },
+        "nationalityOrSegment": { "type": "string" },
+        "maritalStatusOrTaxRegime": { "type": "string" },
+        "professionOrLegalNature": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "secondaryPhone": { "type": "string" },
+        "fullAddress": { "type": "string" },
+        "zipCode": { "type": "string" },
+        "cityState": { "type": "string" },
+        "monthlyIncomeOrRevenue": { "type": "string" },
+        "creditLimitRequested": { "type": "string" },
+        "bankName": { "type": "string" },
+        "bankAgency": { "type": "string" },
+        "bankAccount": { "type": "string" },
+        "pixKey": { "type": "string" },
+        "commercialRef1": { "type": "string" },
+        "commercialRef2": { "type": "string" },
+        "observations": { "type": "string" },
+        "howFoundEnterprise": { "type": "string" },
+        "purchaseGoal": { "type": "string", "description": "Investimento, Filhos, Moradia ou Outros" },
+        "purchaseGoalOther": { "type": "string" },
+        "attachedDocs": { "type": "array", "description": "Checklist de documentos anexos" },
+        "enterprise": { "type": "string" },
+        "tower": { "type": "string" },
+        "unit": { "type": "string" },
+        "salesCompany": { "type": "string" },
+        "brokerName": { "type": "string" },
+        "brokerPhone": { "type": "string" },
+        "managerName": { "type": "string" },
+        "managerPhone": { "type": "string" },
+        "buyer1": { "type": "object", "description": "Perfil completo do 1º Comprador (BuyerProfile)" },
+        "buyer2": { "type": "object", "description": "Perfil completo do 2º Comprador (BuyerProfile)" },
+        "attorney": { "type": "object", "description": "Dados do Procurador (AttorneyData)" },
+        "signatureDateText": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDENTE", "EM_ANALISE", "APROVADA", "AJUSTES"] },
+        "externalId": { "type": "string" },
+        "syncStatus": { "type": "string", "enum": ["LOCAL", "SYNCED", "ERROR"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "personType", "fullNameOrCompany", "cpfOrCnpj", "status", "syncStatus", "createdAt", "updatedAt"]
+    },
+    "OcrScanRecord": {
+      "title": "OcrScanRecord",
+      "description": "Histórico de documentos lidos via OCR inteligente.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "documentType": { "type": "string" },
+        "extractedName": { "type": "string" },
+        "extractedDocument": { "type": "string" },
+        "rawText": { "type": "string" },
+        "confidenceNote": { "type": "string" },
+        "appliedTo": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "documentType", "rawText", "createdAt", "updatedAt"]
+    },
+    "ExternalDbConfig": {
+      "title": "ExternalDbConfig",
+      "description": "Configuração de integração com banco de dados externo (sem armazenar senhas/chaves secretas na nuvem).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "providerType": { "type": "string", "enum": ["REST_API", "SUPABASE", "FIREBASE_REST", "WEBHOOK"] },
+        "baseUrl": { "type": "string" },
+        "authHeaderName": { "type": "string" },
+        "clientsEndpoint": { "type": "string" },
+        "proposalsEndpoint": { "type": "string" },
+        "formsEndpoint": { "type": "string" },
+        "autoSyncEnabled": { "type": "boolean" },
+        "lastSyncAt": { "type": "string", "format": "date-time" },
+        "lastSyncStatus": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "name", "providerType", "baseUrl", "clientsEndpoint", "proposalsEndpoint", "formsEndpoint", "autoSyncEnabled", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/clients/{clientId}": {
+      "schema": { "$ref": "ClientRecord" },
+      "description": "Cadastros de clientes isolados por usuário."
+    },
+    "/users/{userId}/proposals/{proposalId}": {
+      "schema": { "$ref": "CommercialProposal" },
+      "description": "Propostas comerciais isoladas por usuário."
+    },
+    "/users/{userId}/registrationForms/{formId}": {
+      "schema": { "$ref": "RegistrationForm" },
+      "description": "Fichas cadastrais completas isoladas por usuário."
+    },
+    "/users/{userId}/ocrHistory/{ocrId}": {
+      "schema": { "$ref": "OcrScanRecord" },
+      "description": "Histórico de leituras OCR isolado por usuário."
+    },
+    "/users/{userId}/integrations/{integrationId}": {
+      "schema": { "$ref": "ExternalDbConfig" },
+      "description": "Configurações de integração externa isoladas por usuário."
+    }
+  }
+}

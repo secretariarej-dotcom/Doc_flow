@@ -1,0 +1,6 @@
+{
+  "name": "DocFlow",
+  "description": "Leitura OCR inteligente de documentos com cadastro de clientes, propostas comerciais, fichas cadastrais e integração com banco de dados externo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
