@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261227" />
+  <link rel="stylesheet" href="./styles.css?v=20261227b" />
 </head>
 <body>
   <!-- Auth View -->
@@ -132,6 +132,7 @@
           <div class="topbar-sub" id="page-subtitle">Sincronização em tempo real com o workspace da equipe</div>
         </div>
         <div class="topbar-actions">
+          <button id="btn-force-sync" class="btn btn-outline btn-sm" type="button">Sincronizar</button>
           <button id="btn-export-csv" class="btn btn-outline btn-sm" type="button">Exportar CSV</button>
           <button id="btn-new-proposal" class="btn btn-accent btn-sm" type="button">+ Nova Proposta</button>
           <button id="btn-new-form" class="btn btn-primary btn-sm" type="button">+ Nova Ficha</button>
@@ -140,6 +141,7 @@
 
       <main class="content">
         <div id="sync-error-banner" class="auth-error hidden" style="margin-bottom:16px;" role="alert"></div>
+        <div id="sync-status-banner" class="hidden" style="margin-bottom:16px;padding:10px 14px;border-radius:10px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;font-size:12.5px;" role="status"></div>
         <!-- Dashboard -->
         <section id="view-dashboard">
           <div class="kpi-grid">
@@ -348,6 +350,6 @@
   <!-- Toast -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=20261227"></script>
+  <script type="module" src="./app.js?v=20261227b"></script>
 </body>
 </html>

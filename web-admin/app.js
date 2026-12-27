@@ -7,7 +7,7 @@ import {
   onAuthStateChanged,
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
 import {
-  getFirestore,
+  initializeFirestore,
   collection,
   doc,
   addDoc,
@@ -15,6 +15,7 @@ import {
   updateDoc,
   deleteDoc,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   query,
   where,
@@ -230,7 +231,15 @@ function loadConfig() {
   try {
     const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_META, apiKey: "", appId: "" };
-    return { ...DEFAULT_META, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) || {};
+    const dbId = String(parsed.databaseId || "").trim();
+    return {
+      ...DEFAULT_META,
+      ...parsed,
+      projectId: String(parsed.projectId || "").trim() || DEFAULT_META.projectId,
+      authDomain: String(parsed.authDomain || "").trim() || DEFAULT_META.authDomain,
+      databaseId: (!dbId || dbId === "(default)") ? DEFAULT_META.databaseId : dbId,
+    };
   } catch {
     return { ...DEFAULT_META, apiKey: "", appId: "" };
   }
@@ -289,6 +298,97 @@ function renderSyncErrorBanner() {
   const summary = entries.map(([label, msg]) => `${label}: ${msg}`).join(" • ");
   el.textContent = `Falha na sincronização em tempo real — ${summary}. Verifique o login Google (${ADMIN_EMAIL}) e o Database ID configurado (${state.activeDatabaseId}).`;
   el.classList.remove("hidden");
+}
+
+function setSyncStatusBanner(msg, isWarning = false) {
+  const el = $("#sync-status-banner");
+  if (!el) return;
+  if (!msg) {
+    el.classList.add("hidden");
+    el.textContent = "";
+    return;
+  }
+  el.textContent = msg;
+  el.style.background = isWarning ? "#fef3c7" : "#eff6ff";
+  el.style.borderColor = isWarning ? "#f59e0b" : "#bfdbfe";
+  el.style.color = isWarning ? "#92400e" : "#1e3a8a";
+  el.classList.remove("hidden");
+}
+
+async function forceServerSync(showFeedback = false) {
+  if (!state.db || !state.user) return;
+  const uid = state.user.uid;
+  const email = state.user.email || "";
+  const makeQuery = (colName) =>
+    state.isAdmin ? teamCol(colName) : query(teamCol(colName), where("userId", "==", uid));
+  const withTimeout = (promise, ms = 10000) =>
+    Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error("Tempo limite excedido ao consultar o servidor Firestore (possível bloqueio de rede/extensão ou App Check)."), { code: "timeout" })), ms)),
+    ]);
+
+  setSyncStatusBanner(`Verificando conexão com ${state.activeProjectId} / ${state.activeDatabaseId} como ${email}...`);
+
+  const targets = [
+    ["envios", "submissions"],
+    ["propostas", "proposals"],
+    ["fichas", "registrationForms"],
+    ["clientes", "clients"],
+  ];
+
+  const results = await Promise.allSettled(
+    targets.map(([, colName]) => withTimeout(getDocsFromServer(makeQuery(colName))))
+  );
+
+  let hasAnyError = false;
+  results.forEach((res, idx) => {
+    const [label, colName] = targets[idx];
+    if (res.status === "fulfilled") {
+      delete state.syncErrors[label];
+      const docs = res.value.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (colName === "submissions") {
+        state.submissions = [...docs].sort(
+          (a, b) => tsMillis(b.sentAt || b.updatedAt || b.createdAt) - tsMillis(a.sentAt || a.updatedAt || a.createdAt)
+        );
+        state.submissionsInitialized = true;
+      } else if (colName === "proposals") {
+        state.proposals = sortByUpdatedDesc(docs);
+      } else if (colName === "registrationForms") {
+        state.forms = sortByUpdatedDesc(docs);
+      } else if (colName === "clients") {
+        state.clients = sortByUpdatedDesc(docs);
+      }
+    } else {
+      hasAnyError = true;
+      const err = res.reason || {};
+      const code = err.code ? `[${err.code}] ` : "";
+      state.syncErrors[label] = `${code}${err.message || "erro ao ler servidor"}`;
+    }
+  });
+
+  renderSyncErrorBanner();
+  renderAll();
+
+  const total = state.submissions.length + state.proposals.length + state.forms.length + state.clients.length;
+  if (hasAnyError) {
+    setSyncStatusBanner(
+      `Falha ao consultar o servidor (${state.activeProjectId} / ${state.activeDatabaseId}) como ${email}. Veja os detalhes no alerta vermelho acima.`,
+      true
+    );
+    if (showFeedback) showToast("Falha na sincronização com o servidor.");
+  } else if (!state.isAdmin && total === 0) {
+    setSyncStatusBanner(
+      `Conectado como ${email} (perfil corretor — mostra apenas os próprios envios). Para ver toda a equipe, entre com ${ADMIN_EMAIL}.`,
+      true
+    );
+    if (showFeedback) showToast("Sincronizado: nenhum registro deste usuário.");
+  } else {
+    setSyncStatusBanner(
+      `Servidor conectado (${state.activeProjectId} / ${state.activeDatabaseId}) • ${email} • ${state.submissions.length} envio(s), ${state.proposals.length} proposta(s), ${state.forms.length} ficha(s), ${state.clients.length} cliente(s).`,
+      false
+    );
+    if (showFeedback) showToast(`Sincronizado! ${state.submissions.length} envio(s) encontrado(s).`);
+  }
 }
 
 function unsubscribeAll() {
@@ -498,6 +598,9 @@ function subscribeTeamData() {
       }, onErr("solicitações"))
     );
   }
+
+  // Trigger an explicit server read (bypassing cache) to expose silent connection/AppCheck/network errors
+  forceServerSync(false);
 }
 
 async function initFirebaseFromConfig(cfg) {
@@ -517,7 +620,7 @@ async function initFirebaseFromConfig(cfg) {
     });
     state.app = app;
     state.auth = getAuth(app);
-    state.db = getFirestore(app, cfg.databaseId);
+    state.db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, cfg.databaseId);
     state.activeProjectId = cfg.projectId;
     state.activeDatabaseId = cfg.databaseId;
     showAuthError("");
@@ -602,7 +705,7 @@ function renderAll() {
   if (syncInfo) {
     const scopeLabel = state.isAdmin ? "visão completa da equipe (Admin)" : "apenas seus envios";
     const errText = state.syncErrors.envios ? ` • Erro: ${state.syncErrors.envios}` : " • Conectado em tempo real";
-    syncInfo.textContent = `Banco: ${state.activeProjectId} / ${state.activeDatabaseId} • Perfil: ${scopeLabel} • ${state.submissions.length} envio(s)${errText}`;
+    syncInfo.textContent = `Banco: ${state.activeProjectId} / ${state.activeDatabaseId} • Perfil: ${scopeLabel} • Carregados: ${state.submissions.length} envio(s), ${state.proposals.length} proposta(s), ${state.forms.length} ficha(s), ${state.clients.length} cliente(s)${errText}`;
   }
 
   renderDashboardTables();
@@ -2474,6 +2577,7 @@ function bindEvents() {
 
   $("#btn-logout").addEventListener("click", () => state.auth && signOut(state.auth));
   $("#btn-gate-logout").addEventListener("click", () => state.auth && signOut(state.auth));
+  $("#btn-force-sync")?.addEventListener("click", () => forceServerSync(true));
   $("#btn-export-csv").addEventListener("click", exportCsv);
   $("#btn-export-json").addEventListener("click", exportJson);
 

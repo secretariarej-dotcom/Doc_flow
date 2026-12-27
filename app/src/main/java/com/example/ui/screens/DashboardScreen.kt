@@ -282,50 +282,103 @@ fun DashboardScreen(
                         .clickable(onClick = onOpenSendSheet)
                         .testTag("dashboard_send_webapp_card")
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Surface(
-                            color = NavyPrimary,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.size(44.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                            Surface(
+                                color = NavyPrimary,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Enviar documentos para o WebApp",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NavyPrimary
+                                )
+                                Text(
+                                    text = if (submissions.isEmpty()) {
+                                        "Nenhum envio salvo ainda. Toque em Enviar para transmitir Proposta, Ficha e anexos."
+                                    } else {
+                                        "${submissions.size} envio(s) salvo(s) na nuvem • $pendingSent em análise"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2
                                 )
                             }
+                            Button(
+                                onClick = onOpenSendSheet,
+                                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.height(48.dp).testTag("dashboard_send_webapp_btn")
+                            ) {
+                                Text("Enviar")
+                            }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Enviar documentos para o WebApp",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = NavyPrimary
-                            )
-                            Text(
-                                text = if (submissions.isEmpty()) {
-                                    "Envie Proposta, Ficha Cadastral e anexos em 1 toque."
-                                } else {
-                                    "${submissions.size} envio(s) registrado(s) • $pendingSent em análise"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2
-                            )
-                        }
-                        Button(
-                            onClick = onOpenSendSheet,
-                            colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            modifier = Modifier.height(48.dp).testTag("dashboard_send_webapp_btn")
-                        ) {
-                            Text("Enviar")
+                        if (submissions.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                submissions.take(3).forEach { sub ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = sub.clientName.ifBlank { sub.title.ifBlank { "Dossiê enviado" } },
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${sub.attachmentCount} arquivo(s) • ${sub.status}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Surface(
+                                                color = if (sub.status == "APROVADO") EmeraldContainer else CeruleanSoft,
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = when (sub.status) {
+                                                        "ENVIADO" -> "Enviado"
+                                                        "EM_ANALISE" -> "Em análise"
+                                                        "APROVADO" -> "Aprovado"
+                                                        "AJUSTES" -> "Ajustes"
+                                                        else -> sub.status
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (sub.status == "APROVADO") EmeraldSuccess else NavyPrimary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
