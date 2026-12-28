@@ -133,10 +133,32 @@
         "displayName": { "type": "string" },
         "role": { "type": "string", "enum": ["ADMIN", "BROKER"] },
         "active": { "type": "boolean" },
+        "inviteToken": { "type": "string", "description": "Token opcional do link de usuário usado na ativação" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "UserInviteLink": {
+      "title": "UserInviteLink",
+      "description": "Link revogável gerado pelo Admin com permissão exclusiva de usuário (BROKER).",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "expectedEmail": { "type": "string" },
+        "role": { "type": "string", "enum": ["BROKER"] },
+        "active": { "type": "boolean" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdByEmail": { "type": "string" },
+        "lastUsedByEmail": { "type": "string" },
+        "lastUsedByUid": { "type": "string" },
+        "lastUsedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "expectedEmail", "role", "active", "maxUses", "usedCount", "expiresAt", "createdByEmail", "createdAt", "updatedAt"]
     },
     "AccessRequest": {
       "title": "AccessRequest",
@@ -307,6 +329,10 @@
     "/teams/rej-imoveis/invites/{emailKey}": {
       "schema": { "$ref": "TeamInvite" },
       "description": "Allowlist de corretores autorizados pela secretaria admin."
+    },
+    "/teams/rej-imoveis/userInviteLinks/{tokenId}": {
+      "schema": { "$ref": "UserInviteLink" },
+      "description": "Links revogáveis de convite somente com permissão de usuário (BROKER)."
     },
     "/teams/rej-imoveis/accessRequests/{reqUid}": {
       "schema": { "$ref": "AccessRequest" },

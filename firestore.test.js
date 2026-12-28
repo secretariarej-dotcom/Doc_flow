@@ -681,3 +681,241 @@ test("Secretaria de Vendas collections enforce RBAC, enums, URLs, and signature 
   await assertFails(lucasDb.doc(`${TEAM_PATH}/signatureRequests/sig_1`).delete());
   await assertSucceeds(adminDb.doc(`${TEAM_PATH}/signatureRequests/sig_1`).delete());
 });
+
+test("User invite links strictly grant BROKER (user-only) access via atomic batch redemption", async () => {
+  const adminDb = verifiedCtx(ADMIN_UID, ADMIN_EMAIL);
+  const outsiderDb = verifiedCtx(OUTSIDER_UID, OUTSIDER_EMAIL);
+  const broker2Db = verifiedCtx(BROKER2_UID, BROKER2_EMAIL);
+  const inactiveDb = verifiedCtx(INACTIVE_UID, INACTIVE_EMAIL);
+  const { createRequire } = require("node:module");
+  const fbRequire = createRequire(require.resolve("@firebase/rules-unit-testing"));
+  const firebaseCompat = fbRequire("firebase/compat/app").default;
+  fbRequire("firebase/compat/firestore");
+  const serverTimestamp = () => firebaseCompat.firestore.FieldValue.serverTimestamp();
+  const past = new Date(Date.now() - 5000);
+  const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+  const token = "AbCdEfGhIjKlMnOpQrStUvWxYz012345";
+  const tokenRestricted = "ReStRiCtEdToKeN0123456789abcdef";
+  const tokenExpired = "ExPiReDtOkEn0123456789abcdefghij";
+  const tokenAdminAttempt = "AdMiNaTtEmPt0123456789abcdefghij";
+
+  // Non-admin cannot create or list links
+  await assertFails(outsiderDb.collection(`${TEAM_PATH}/userInviteLinks`).get());
+  await assertFails(outsiderDb.doc(`${TEAM_PATH}/userInviteLinks/${token}`).set({
+    label: "Fake",
+    expectedEmail: "",
+    role: "BROKER",
+    active: true,
+    maxUses: 1,
+    usedCount: 0,
+    expiresAt: future,
+    createdByEmail: OUTSIDER_EMAIL,
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Admin CANNOT create an ADMIN link via userInviteLinks
+  await assertFails(adminDb.doc(`${TEAM_PATH}/userInviteLinks/${tokenAdminAttempt}`).set({
+    label: "Escalada",
+    expectedEmail: "",
+    role: "ADMIN",
+    active: true,
+    maxUses: 1,
+    usedCount: 0,
+    expiresAt: future,
+    createdByEmail: ADMIN_EMAIL,
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Admin creates valid single-use user-only link
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/userInviteLinks/${token}`).set({
+    label: "Convite Novo Usuário",
+    expectedEmail: "",
+    role: "BROKER",
+    active: true,
+    maxUses: 1,
+    usedCount: 0,
+    expiresAt: future,
+    createdByEmail: ADMIN_EMAIL,
+    createdAt: past,
+    updatedAt: past,
+  }));
+  await assertSucceeds(adminDb.collection(`${TEAM_PATH}/userInviteLinks`).get());
+
+  // Cannot escalate role to ADMIN when redeeming
+  {
+    const badBatch = outsiderDb.batch();
+    badBatch.set(outsiderDb.doc(`${TEAM_PATH}/invites/${OUTSIDER_EMAIL}`), {
+      email: OUTSIDER_EMAIL,
+      displayName: "Outsider",
+      role: "ADMIN",
+      active: true,
+      inviteToken: token,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    badBatch.update(outsiderDb.doc(`${TEAM_PATH}/userInviteLinks/${token}`), {
+      usedCount: 1,
+      lastUsedByEmail: OUTSIDER_EMAIL,
+      lastUsedByUid: OUTSIDER_UID,
+      lastUsedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(badBatch.commit());
+  }
+
+  // Valid atomic redemption creates BROKER invite and increments usedCount
+  {
+    const okBatch = outsiderDb.batch();
+    okBatch.set(outsiderDb.doc(`${TEAM_PATH}/invites/${OUTSIDER_EMAIL}`), {
+      email: OUTSIDER_EMAIL,
+      displayName: "Novo Usuário",
+      role: "BROKER",
+      active: true,
+      inviteToken: token,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    okBatch.update(outsiderDb.doc(`${TEAM_PATH}/userInviteLinks/${token}`), {
+      usedCount: 1,
+      lastUsedByEmail: OUTSIDER_EMAIL,
+      lastUsedByUid: OUTSIDER_UID,
+      lastUsedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertSucceeds(okBatch.commit());
+  }
+
+  // Redeemed user now has user-only access (can CRUD own client, cannot read invites list or other users)
+  await assertSucceeds(outsiderDb.doc(`${TEAM_PATH}/clients/c_via_link`).set(makeClientPayload(OUTSIDER_UID, { createdByEmail: OUTSIDER_EMAIL })));
+  await assertFails(outsiderDb.collection(`${TEAM_PATH}/invites`).get());
+  await assertFails(outsiderDb.collection(`${TEAM_PATH}/userInviteLinks`).get());
+  await assertFails(outsiderDb.collection(`${TEAM_PATH}/clients`).get());
+
+  // Single-use link is now exhausted — broker2 cannot reuse it
+  {
+    const reuseBatch = broker2Db.batch();
+    reuseBatch.set(broker2Db.doc(`${TEAM_PATH}/invites/${BROKER2_EMAIL}`), {
+      email: BROKER2_EMAIL,
+      displayName: "Lucas",
+      role: "BROKER",
+      active: true,
+      inviteToken: token,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    reuseBatch.update(broker2Db.doc(`${TEAM_PATH}/userInviteLinks/${token}`), {
+      usedCount: 2,
+      lastUsedByEmail: BROKER2_EMAIL,
+      lastUsedByUid: BROKER2_UID,
+      lastUsedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(reuseBatch.commit());
+  }
+
+  // Email-restricted link blocks wrong email & inactive user cannot reactivate self
+  await seedInvite(INACTIVE_EMAIL, "Inativo", false);
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/userInviteLinks/${tokenRestricted}`).set({
+    label: "Só Lucas",
+    expectedEmail: BROKER2_EMAIL,
+    role: "BROKER",
+    active: true,
+    maxUses: 2,
+    usedCount: 0,
+    expiresAt: future,
+    createdByEmail: ADMIN_EMAIL,
+    createdAt: past,
+    updatedAt: past,
+  }));
+  {
+    const reactivateBatch = inactiveDb.batch();
+    reactivateBatch.set(inactiveDb.doc(`${TEAM_PATH}/invites/${INACTIVE_EMAIL}`), {
+      email: INACTIVE_EMAIL,
+      displayName: "Inativo",
+      role: "BROKER",
+      active: true,
+      inviteToken: tokenRestricted,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    reactivateBatch.update(inactiveDb.doc(`${TEAM_PATH}/userInviteLinks/${tokenRestricted}`), {
+      usedCount: 1,
+      lastUsedByEmail: INACTIVE_EMAIL,
+      lastUsedByUid: INACTIVE_UID,
+      lastUsedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(reactivateBatch.commit());
+  }
+  {
+    const rightEmailBatch = broker2Db.batch();
+    rightEmailBatch.set(broker2Db.doc(`${TEAM_PATH}/invites/${BROKER2_EMAIL}`), {
+      email: BROKER2_EMAIL,
+      displayName: "Lucas",
+      role: "BROKER",
+      active: true,
+      inviteToken: tokenRestricted,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    rightEmailBatch.update(broker2Db.doc(`${TEAM_PATH}/userInviteLinks/${tokenRestricted}`), {
+      usedCount: 1,
+      lastUsedByEmail: BROKER2_EMAIL,
+      lastUsedByUid: BROKER2_UID,
+      lastUsedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertSucceeds(rightEmailBatch.commit());
+  }
+
+  // Expired link is rejected
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`${TEAM_PATH}/userInviteLinks/${tokenExpired}`).set({
+      label: "Expirado",
+      expectedEmail: "",
+      role: "BROKER",
+      active: true,
+      maxUses: 1,
+      usedCount: 0,
+      expiresAt: new Date(Date.now() - 1000),
+      createdByEmail: ADMIN_EMAIL,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+  const uninvDb = verifiedCtx("brand_new_uid", "novo2@gmail.com");
+  {
+    const expBatch = uninvDb.batch();
+    expBatch.set(uninvDb.doc(`${TEAM_PATH}/invites/novo2@gmail.com`), {
+      email: "novo2@gmail.com",
+      displayName: "Novo 2",
+      role: "BROKER",
+      active: true,
+      inviteToken: tokenExpired,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    expBatch.update(uninvDb.doc(`${TEAM_PATH}/userInviteLinks/${tokenExpired}`), {
+      usedCount: 1,
+      lastUsedByEmail: "novo2@gmail.com",
+      lastUsedByUid: "brand_new_uid",
+      lastUsedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(expBatch.commit());
+  }
+
+  // Admin can toggle/delete userInviteLinks & update redeemed invite
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/userInviteLinks/${token}`).update({
+    active: false,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/invites/${OUTSIDER_EMAIL}`).update({
+    active: false,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/userInviteLinks/${token}`).delete());
+});

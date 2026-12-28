@@ -20,6 +20,7 @@ import {
   query,
   where,
   serverTimestamp,
+  Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
 import { createSecretaryModule } from "./secretary.js?v=20261227d";
 
@@ -74,6 +75,7 @@ const state = {
   submissions: [],
   submissionsInitialized: false,
   invites: [],
+  userInviteLinks: [],
   accessRequests: [],
   myInvite: null,
   myRequest: null,
@@ -312,6 +314,7 @@ function unsubscribeData() {
   state.webopayRecords = [];
   state.signatureRequests = [];
   state.invites = [];
+  state.userInviteLinks = [];
   state.accessRequests = [];
   state.syncErrors = {};
   renderSyncErrorBanner();
@@ -500,6 +503,7 @@ function enterAuthorizedWorkspace() {
   $("#sidebar-role-label").textContent = state.isAdmin ? "Secretaria Admin" : "Corretor(a) R&J";
   $("#nav-team-btn").classList.toggle("hidden", !state.isAdmin);
   $("#mobile-nav-team-btn").classList.toggle("hidden", !state.isAdmin);
+  $("#btn-sidebar-user-link")?.classList.toggle("hidden", !state.isAdmin);
   if (!state.isAdmin && state.view === "team") switchView("dashboard");
   subscribeTeamData();
 }
@@ -659,7 +663,11 @@ function subscribeTeamData() {
       onSnapshot(teamCol("accessRequests"), (snap) => {
         state.accessRequests = sortByUpdatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
         renderAll();
-      }, onErr("solicitações"))
+      }, onErr("solicitações")),
+      onSnapshot(teamCol("userInviteLinks"), (snap) => {
+        state.userInviteLinks = sortByUpdatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        renderAll();
+      }, onErr("links"))
     );
   }
 
@@ -1327,16 +1335,89 @@ function renderTeamView() {
     ? `<table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Status</th><th>Ações</th></tr></thead><tbody>${state.invites.map((inv) => `<tr>
         <td><strong>${escapeHtml(inv.displayName || inv.email)}</strong></td>
         <td class="mono">${escapeHtml(inv.email)}</td>
-        <td>${inv.role === "ADMIN" ? "Admin" : "Corretor(a)"}</td>
+        <td>${inv.role === "ADMIN" ? "Admin" : "Usuário"}</td>
         <td>${statusPill(inv.active ? "ACTIVE" : "INACTIVE")}</td>
         <td>
           <div class="row-actions">
+            ${inv.active && inv.role !== "ADMIN" ? `<button class="btn btn-outline btn-sm" data-action="copy-portal-link" data-id="${escapeHtml(inv.email || inv.id)}" type="button">Link</button>` : ""}
             <button class="btn btn-outline btn-sm" data-action="toggle-invite" data-id="${escapeHtml(inv.email || inv.id)}" type="button">${inv.active ? "Desativar" : "Ativar"}</button>
             <button class="btn btn-danger btn-sm" data-action="delete-invite" data-id="${escapeHtml(inv.email || inv.id)}" type="button">Remover</button>
           </div>
         </td>
       </tr>`).join("")}</tbody></table>`
     : `<div class="empty-state">Nenhum corretor convidado ainda. Use o formulário acima para liberar acessos.</div>`;
+
+  const linksWrap = $("#team-user-links-wrap");
+  if (linksWrap) {
+    const nowMs = Date.now();
+    const fmtDate = (ts) => {
+      if (!ts) return "—";
+      const ms = typeof ts.toMillis === "function" ? ts.toMillis() : (ts.seconds ? ts.seconds * 1000 : 0);
+      return ms ? new Date(ms).toLocaleDateString("pt-BR") : "—";
+    };
+    const linkStatusLabel = (lnk) => {
+      const expMs = lnk.expiresAt && typeof lnk.expiresAt.toMillis === "function"
+        ? lnk.expiresAt.toMillis()
+        : (lnk.expiresAt?.seconds ? lnk.expiresAt.seconds * 1000 : 0);
+      if (!lnk.active) return statusPill("INACTIVE");
+      if (expMs && expMs <= nowMs) return `<span class="pill pill-recusada">Expirado</span>`;
+      if (Number(lnk.usedCount || 0) >= Number(lnk.maxUses || 1)) return `<span class="pill pill-pendente">Esgotado</span>`;
+      return statusPill("ACTIVE");
+    };
+    linksWrap.innerHTML = state.userInviteLinks.length
+      ? `<table><thead><tr><th>Identificação</th><th>Usos</th><th>Validade</th><th>Status</th><th>Último uso</th><th>Ações</th></tr></thead><tbody>${state.userInviteLinks.map((lnk) => `<tr>
+          <td>
+            <strong>${escapeHtml(lnk.label || "Link de Usuário")}</strong>
+            <div style="font-size:11.5px;color:#64748b;">${lnk.expectedEmail ? `Restrito: ${escapeHtml(lnk.expectedEmail)}` : "Qualquer conta Google verificada"} • Somente Usuário</div>
+          </td>
+          <td class="mono">${Number(lnk.usedCount || 0)}/${Number(lnk.maxUses || 1)}</td>
+          <td>${escapeHtml(fmtDate(lnk.expiresAt))}</td>
+          <td>${linkStatusLabel(lnk)}</td>
+          <td class="mono" style="font-size:11.5px;">${escapeHtml(lnk.lastUsedByEmail || "—")}</td>
+          <td>
+            <div class="row-actions">
+              <button class="btn btn-outline btn-sm" data-action="copy-user-link" data-id="${escapeHtml(lnk.id)}" type="button">Copiar</button>
+              <button class="btn btn-whatsapp btn-sm" data-action="wa-user-link" data-id="${escapeHtml(lnk.id)}" type="button">WhatsApp</button>
+              <button class="btn btn-outline btn-sm" data-action="toggle-user-link" data-id="${escapeHtml(lnk.id)}" type="button">${lnk.active ? "Desativar" : "Ativar"}</button>
+              <button class="btn btn-danger btn-sm" data-action="delete-user-link" data-id="${escapeHtml(lnk.id)}" type="button">Excluir</button>
+            </div>
+          </td>
+        </tr>`).join("")}</tbody></table>`
+      : `<div class="empty-state">Nenhum link gerado ainda. Use o formulário "Gerar Link de Usuário" acima.</div>`;
+  }
+}
+
+function generateInviteToken() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function buildUserInviteUrl(token = "") {
+  const u = new URL("./usuario/", window.location.href);
+  if (token) u.searchParams.set("convite", token);
+  return u.toString();
+}
+
+function buildUserLinkWhatsAppUrl(url, label) {
+  const msg = `Olá! Segue seu link de acesso ao DocFlow (permissão exclusiva de usuário)${label ? ` — ${label}` : ""}: ${url}`;
+  return `https://wa.me/?text=${encodeURIComponent(msg)}`;
+}
+
+async function copyText(text, okMsg = "Link copiado!") {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(okMsg);
+  } catch {
+    const inp = $("#generated-user-link-url");
+    if (inp) {
+      inp.value = text;
+      inp.select();
+    }
+    showToast("Copie o link exibido na tela.");
+  }
 }
 
 // --- Modal & Form Helpers ---
@@ -2699,6 +2780,55 @@ function bindEvents() {
     else if (state.secretaryTab === "assinaturas") secretaryModule?.openSignatureModal();
   });
 
+  $("#btn-sidebar-user-link")?.addEventListener("click", () => {
+    if (!state.isAdmin) return;
+    switchView("team");
+    setTimeout(() => $("#ulink-label")?.focus(), 80);
+  });
+
+  $("#user-link-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.isAdmin) return showToast("Apenas o Admin pode gerar links de usuário.");
+    const label = ($("#ulink-label")?.value || "").trim().slice(0, 120);
+    const expectedEmail = ($("#ulink-email")?.value || "").trim().toLowerCase().slice(0, 160);
+    const maxUses = Math.min(100, Math.max(1, parseInt($("#ulink-max-uses")?.value, 10) || 1));
+    const days = Math.min(365, Math.max(1, parseInt($("#ulink-days")?.value, 10) || 7));
+    if (!label) return showToast("Informe uma identificação para o link.");
+    if (expectedEmail && !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(expectedEmail)) {
+      return showToast("E-mail de restrição inválido.");
+    }
+    try {
+      const token = generateInviteToken();
+      const expiresAt = Timestamp.fromDate(new Date(Date.now() + days * 24 * 60 * 60 * 1000));
+      await setDoc(teamDoc("userInviteLinks", token), {
+        label,
+        expectedEmail,
+        role: "BROKER",
+        active: true,
+        maxUses,
+        usedCount: 0,
+        expiresAt,
+        createdByEmail: String(state.user?.email || "").toLowerCase().slice(0, 160),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      const url = buildUserInviteUrl(token);
+      if ($("#generated-user-link-url")) $("#generated-user-link-url").value = url;
+      if ($("#link-wa-user-invite")) $("#link-wa-user-invite").href = buildUserLinkWhatsAppUrl(url, label);
+      $("#generated-user-link-box")?.classList.remove("hidden");
+      if ($("#ulink-label")) $("#ulink-label").value = "";
+      if ($("#ulink-email")) $("#ulink-email").value = "";
+      showToast("Link de usuário gerado com sucesso!");
+    } catch (err) {
+      showToast(`Erro ao gerar link: ${err.message || "tente novamente"}`);
+    }
+  });
+
+  $("#btn-copy-user-link")?.addEventListener("click", () => {
+    const url = ($("#generated-user-link-url")?.value || "").trim();
+    if (url) copyText(url, "Link de usuário copiado!");
+  });
+
   $("#invite-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = $("#invite-name").value.trim().slice(0, 120);
@@ -2830,6 +2960,27 @@ function bindEvents() {
       if (action === "delete-invite" && confirm("Remover este corretor da equipe?")) {
         await deleteDoc(teamDoc("invites", id));
         showToast("Convite removido.");
+      }
+      if (action === "copy-portal-link") {
+        await copyText(buildUserInviteUrl(""), "Link da Área do Usuário copiado!");
+      }
+      if (action === "copy-user-link") {
+        await copyText(buildUserInviteUrl(id), "Link de usuário copiado!");
+      }
+      if (action === "wa-user-link") {
+        const lnk = state.userInviteLinks.find((item) => item.id === id);
+        const url = buildUserInviteUrl(id);
+        window.open(buildUserLinkWhatsAppUrl(url, lnk?.label || ""), "_blank", "noopener,noreferrer");
+      }
+      if (action === "toggle-user-link") {
+        const lnk = state.userInviteLinks.find((item) => item.id === id);
+        if (!lnk) return;
+        await updateDoc(teamDoc("userInviteLinks", id), { active: !lnk.active, updatedAt: serverTimestamp() });
+        showToast(lnk.active ? "Link desativado." : "Link reativado.");
+      }
+      if (action === "delete-user-link" && confirm("Excluir este link de usuário?")) {
+        await deleteDoc(teamDoc("userInviteLinks", id));
+        showToast("Link excluído.");
       }
     } catch (err) {
       showToast(`Erro na operação: ${err.message || "verifique suas permissões"}`);

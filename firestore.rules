@@ -224,8 +224,49 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
         data.role in ['ADMIN', 'BROKER'] &&
         data.active is bool &&
+        isOptionalString(data, 'inviteToken', 64) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function userInviteLinkPath(tokenId) {
+      return /databases/$(database)/documents/teams/rej-imoveis/userInviteLinks/$(tokenId);
+    }
+
+    function isValidTokenId(id) {
+      return id is string && id.size() >= 16 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUserInviteLink(data) {
+      return data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+        data.expectedEmail is string && data.expectedEmail.size() <= 160 &&
+        (data.expectedEmail == '' || data.expectedEmail == data.expectedEmail.lower()) &&
+        data.role == 'BROKER' &&
+        data.active is bool &&
+        data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 100 &&
+        data.usedCount is int && data.usedCount >= 0 && data.usedCount <= data.maxUses &&
+        data.expiresAt is timestamp &&
+        data.createdByEmail is string && data.createdByEmail.size() <= 160 &&
+        isOptionalString(data, 'lastUsedByEmail', 160) &&
+        isOptionalString(data, 'lastUsedByUid', 128) &&
+        (!('lastUsedAt' in data) || data.lastUsedAt is timestamp) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLinkRedemption(tokenId) {
+      return isVerifiedEmail() &&
+        isValidTokenId(tokenId) &&
+        exists(userInviteLinkPath(tokenId)) &&
+        get(userInviteLinkPath(tokenId)).data.active == true &&
+        get(userInviteLinkPath(tokenId)).data.role == 'BROKER' &&
+        request.time < get(userInviteLinkPath(tokenId)).data.expiresAt &&
+        get(userInviteLinkPath(tokenId)).data.usedCount < get(userInviteLinkPath(tokenId)).data.maxUses &&
+        (get(userInviteLinkPath(tokenId)).data.expectedEmail == '' ||
+          get(userInviteLinkPath(tokenId)).data.expectedEmail == userEmailLower()) &&
+        getAfter(userInviteLinkPath(tokenId)).data.usedCount == get(userInviteLinkPath(tokenId)).data.usedCount + 1 &&
+        getAfter(userInviteLinkPath(tokenId)).data.lastUsedByEmail == userEmailLower() &&
+        getAfter(userInviteLinkPath(tokenId)).data.lastUsedByUid == request.auth.uid;
     }
 
     function isValidAccessRequest(data, uid) {
@@ -344,16 +385,61 @@ service cloud.firestore {
       match /invites/{emailKey} {
         allow get: if isAdmin() || (isVerifiedEmail() && userEmailLower() == emailKey);
         allow list: if isAdmin();
-        allow create: if isAdmin() && isValidEmailDocId(emailKey) &&
+        allow create: if (isAdmin() && isValidEmailDocId(emailKey) &&
           incoming().keys().hasAll(['email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt']) &&
-          isValidInvite(incoming(), emailKey);
+          isValidInvite(incoming(), emailKey)) ||
+          (isVerifiedEmail() && isValidEmailDocId(emailKey) && emailKey == userEmailLower() &&
+          incoming().keys().hasAll(['email', 'displayName', 'role', 'active', 'inviteToken', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['email', 'displayName', 'role', 'active', 'inviteToken', 'createdAt', 'updatedAt']) &&
+          incoming().role == 'BROKER' &&
+          incoming().active == true &&
+          isValidInvite(incoming(), emailKey) &&
+          isValidLinkRedemption(incoming().inviteToken));
         allow update: if isAdmin() && isValidEmailDocId(emailKey) &&
           isValidInvite(incoming(), emailKey) &&
           incoming().email == existing().email &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'updatedAt']);
         allow delete: if isAdmin() && isValidEmailDocId(emailKey);
+      }
+
+      match /userInviteLinks/{tokenId} {
+        allow get: if isValidTokenId(tokenId) && (isAdmin() || isVerifiedEmail());
+        allow list: if isAdmin();
+        allow create: if isAdmin() && isValidTokenId(tokenId) &&
+          incoming().keys().hasAll(['label', 'expectedEmail', 'role', 'active', 'maxUses', 'usedCount', 'expiresAt', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['label', 'expectedEmail', 'role', 'active', 'maxUses', 'usedCount', 'expiresAt', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+          incoming().role == 'BROKER' &&
+          incoming().active == true &&
+          incoming().usedCount == 0 &&
+          incoming().expiresAt > request.time &&
+          isValidUserInviteLink(incoming());
+        allow update: if (isAdmin() && isValidTokenId(tokenId) &&
+          isValidUserInviteLink(incoming()) &&
+          incoming().role == 'BROKER' &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().createdByEmail == existing().createdByEmail &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['label', 'active', 'expiresAt', 'maxUses', 'updatedAt'])) ||
+          (isVerifiedEmail() && isValidTokenId(tokenId) &&
+          !exists(invitePath(userEmailLower())) &&
+          existsAfter(invitePath(userEmailLower())) &&
+          getAfter(invitePath(userEmailLower())).data.role == 'BROKER' &&
+          getAfter(invitePath(userEmailLower())).data.active == true &&
+          getAfter(invitePath(userEmailLower())).data.inviteToken == tokenId &&
+          existing().active == true &&
+          existing().role == 'BROKER' &&
+          request.time < existing().expiresAt &&
+          existing().usedCount < existing().maxUses &&
+          (existing().expectedEmail == '' || existing().expectedEmail == userEmailLower()) &&
+          incoming().usedCount == existing().usedCount + 1 &&
+          incoming().lastUsedByEmail == userEmailLower() &&
+          incoming().lastUsedByUid == request.auth.uid &&
+          incoming().lastUsedAt == request.time &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'lastUsedByEmail', 'lastUsedByUid', 'lastUsedAt', 'updatedAt']) &&
+          isValidUserInviteLink(incoming()));
+        allow delete: if isAdmin() && isValidTokenId(tokenId);
       }
 
       match /accessRequests/{reqUid} {

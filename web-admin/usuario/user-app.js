@@ -12,8 +12,10 @@ import {
   doc,
   addDoc,
   setDoc,
+  getDoc,
   updateDoc,
   deleteDoc,
+  writeBatch,
   getDocsFromServer,
   onSnapshot,
   query,
@@ -112,6 +114,9 @@ const state = {
   accessReady: false,
   myInvite: null,
   myRequest: null,
+  pendingInviteToken: "",
+  inviteErrorMsg: "",
+  redeemingToken: false,
   view: "home",
   secTab: "comissoes",
   pendingFiles: [],
@@ -330,11 +335,103 @@ function handleAuthChange(user) {
   $("#link-admin-panel")?.classList.toggle("hidden", !state.isAdmin);
 
   if (state.isAdmin) {
+    state.pendingInviteToken = "";
+    state.inviteErrorMsg = "";
     enterAppWorkspace();
     return;
   }
 
   watchBrokerAccess(user, emailLower);
+}
+
+const INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
+
+function captureInviteTokenFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const raw = (url.searchParams.get("convite") || "").trim();
+    if (!raw) return;
+    if (INVITE_TOKEN_RE.test(raw)) {
+      state.pendingInviteToken = raw;
+      const banner = $("#auth-invite-banner");
+      if (banner) {
+        banner.textContent = "Convite de usuário detectado! Entre com sua conta Google para ativar seu acesso exclusivo de usuário.";
+        banner.classList.remove("hidden");
+      }
+    }
+    url.searchParams.delete("convite");
+    const clean = url.pathname + (url.search ? url.search : "") + (url.hash || "");
+    window.history.replaceState({}, "", clean);
+  } catch { /* noop */ }
+}
+
+async function redeemInviteToken(user, emailLower, token) {
+  if (state.redeemingToken || !token || !state.db) return;
+  state.redeemingToken = true;
+  state.inviteErrorMsg = "";
+  updateGateUi();
+
+  try {
+    if (user.emailVerified === false) {
+      throw new Error("Verifique seu e-mail Google antes de usar o link de convite.");
+    }
+    const linkRef = teamDoc("userInviteLinks", token);
+    const linkSnap = await getDoc(linkRef);
+    if (!linkSnap.exists()) {
+      throw new Error("Este link de convite é inválido ou foi removido pela secretaria.");
+    }
+    const lnk = linkSnap.data() || {};
+    if (!lnk.active) {
+      throw new Error("Este link de convite foi desativado pela secretaria.");
+    }
+    if (lnk.role !== "BROKER") {
+      throw new Error("Este link não é válido para acesso de usuário.");
+    }
+    const expMs = lnk.expiresAt && typeof lnk.expiresAt.toMillis === "function"
+      ? lnk.expiresAt.toMillis()
+      : (lnk.expiresAt?.seconds ? lnk.expiresAt.seconds * 1000 : 0);
+    if (expMs && expMs <= Date.now()) {
+      throw new Error("Este link de convite expirou. Solicite um novo à secretaria.");
+    }
+    const usedCount = Number(lnk.usedCount || 0);
+    const maxUses = Number(lnk.maxUses || 1);
+    if (usedCount >= maxUses) {
+      throw new Error("Este link de convite já atingiu o limite de usos.");
+    }
+    const expectedEmail = String(lnk.expectedEmail || "").trim().toLowerCase();
+    if (expectedEmail && expectedEmail !== emailLower) {
+      throw new Error(`Este link foi restrito a outro e-mail (${expectedEmail}).`);
+    }
+
+    const batch = writeBatch(state.db);
+    batch.set(teamDoc("invites", emailLower), {
+      email: emailLower,
+      displayName: String(user.displayName || lnk.label || emailLower.split("@")[0]).slice(0, 120),
+      role: "BROKER",
+      active: true,
+      inviteToken: token,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(linkRef, {
+      usedCount: usedCount + 1,
+      lastUsedByEmail: emailLower,
+      lastUsedByUid: user.uid,
+      lastUsedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+
+    state.pendingInviteToken = "";
+    state.inviteErrorMsg = "";
+    showToast("Acesso de usuário ativado com sucesso!");
+  } catch (err) {
+    state.pendingInviteToken = "";
+    state.inviteErrorMsg = err?.message || "Não foi possível ativar o link de convite.";
+    updateGateUi();
+  } finally {
+    state.redeemingToken = false;
+  }
 }
 
 function watchBrokerAccess(user, emailLower) {
@@ -346,8 +443,14 @@ function watchBrokerAccess(user, emailLower) {
     (snap) => {
       state.myInvite = snap.exists() ? snap.data() : null;
       if (state.myInvite && state.myInvite.active === true) {
+        state.pendingInviteToken = "";
+        state.inviteErrorMsg = "";
         if (!state.accessReady) enterAppWorkspace();
       } else {
+        if (!snap.exists() && state.pendingInviteToken && !state.redeemingToken) {
+          redeemInviteToken(user, emailLower, state.pendingInviteToken);
+          return;
+        }
         clearUnsubscribers(state.dataUnsubscribers);
         state.accessReady = false;
         showScreen("gate");
@@ -380,6 +483,22 @@ function updateGateUi() {
   const msgEl = $("#gate-message");
   const badgeEl = $("#gate-status-badge");
   const btnReq = $("#btn-request-access");
+
+  if (state.redeemingToken) {
+    if (titleEl) titleEl.textContent = "Ativando seu acesso...";
+    if (msgEl) msgEl.textContent = "Validando seu link de convite de usuário.";
+    if (badgeEl) badgeEl.classList.add("hidden");
+    if (btnReq) btnReq.classList.add("hidden");
+    return;
+  }
+
+  if (state.inviteErrorMsg) {
+    if (titleEl) titleEl.textContent = "Link de convite não utilizado";
+    if (msgEl) msgEl.textContent = state.inviteErrorMsg;
+    if (badgeEl) { badgeEl.innerHTML = statusPill("RECUSADO"); badgeEl.classList.remove("hidden"); }
+    if (btnReq) { btnReq.textContent = "Solicitar acesso à secretaria"; btnReq.disabled = false; btnReq.classList.remove("hidden"); }
+    return;
+  }
 
   if (state.myInvite && state.myInvite.active === false) {
     if (titleEl) titleEl.textContent = "Acesso suspenso";
@@ -1270,5 +1389,6 @@ function bindEvents() {
   $("#send-dossier-form")?.addEventListener("submit", handleSendDossier);
 }
 
+captureInviteTokenFromUrl();
 bindEvents();
 initFirebase();
