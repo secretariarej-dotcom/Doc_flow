@@ -48,7 +48,7 @@ import {
   reassembleAttachments,
   openSignaturePadDialog,
 } from "./user-helpers.js?v=20261227u1";
-import { createUserModals } from "./user-modals.js?v=20261228c";
+import { createUserModals } from "./user-modals.js?v=20261228d";
 import { openOcrUploadModal } from "../ocr-helper.js?v=20261228c";
 
 const VIEW_META = {

@@ -1935,7 +1935,8 @@ function openFormModal(existing = null, seed = null) {
       <button class="tab-btn" data-ftab="2" type="button">03/04 Crédito &amp; Valores</button>
       <button class="tab-btn" data-ftab="3" type="button">05/06 Assinar &amp; Obs</button>
     </div>
-    <form id="reg-form" class="modal-body">
+    <form id="reg-form" class="modal-body" novalidate>
+      <div id="reg-form-error" class="status-banner error hidden" role="alert"></div>
       <div data-fpanel="0" style="display:grid;gap:14px;">
         <div class="form-grid">
           <label class="field">Status da análise
@@ -2110,19 +2111,52 @@ function openFormModal(existing = null, seed = null) {
     });
   });
 
+  const cleanFirestoreMap = (obj) => {
+    const out = {};
+    Object.entries(obj || {}).forEach(([k, v]) => {
+      if (v === undefined) return;
+      if (typeof v === "number" && !Number.isFinite(v)) return;
+      if (Array.isArray(v)) {
+        out[k] = v.map((item) => (item && typeof item === "object" ? cleanFirestoreMap(item) : item)).filter((item) => item !== undefined);
+      } else if (v && typeof v === "object") {
+        out[k] = cleanFirestoreMap(v);
+      } else {
+        out[k] = v;
+      }
+    });
+    return out;
+  };
+
+  const setFormError = (msg) => {
+    const el = $("#reg-form-error");
+    if (!el) return;
+    if (!msg) {
+      el.classList.add("hidden");
+      el.textContent = "";
+      return;
+    }
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+
   $("#reg-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    setFormError("");
     const fd = new FormData(e.target);
-    const buyer1 = readBuyerFromForm(fd, "b1", f.buyer1 || {});
-    const buyer2 = readBuyerFromForm(fd, "b2", f.buyer2 || {});
+    const buyer1 = cleanFirestoreMap(readBuyerFromForm(fd, "b1", f.buyer1 || {}));
+    const buyer2 = cleanFirestoreMap(readBuyerFromForm(fd, "b2", f.buyer2 || {}));
     if (!buyer1.fullName) {
-      showToast("Informe o nome completo do 1º Proponente.");
-      $$("[data-ftab]")[0].click();
+      const msg = "Informe o nome completo do 1º Proponente na aba 01.";
+      $$("[data-ftab]")[0]?.click();
+      setFormError(msg);
+      showToast(msg);
+      $("[name='b1_fullName']")?.focus();
       return;
     }
 
     const gca = (k, max = 200) => String(fd.get(`ca_${k}`) || "").trim().slice(0, max);
-    const creditAnalysis = {
+    const creditAnalysis = cleanFirestoreMap({
       usedFgtsBefore: gca("usedFgtsBefore", 10),
       receivedFgtsSubsidy: gca("receivedFgtsSubsidy", 10),
       ownsPropertyOrFraction: gca("ownsPropertyOrFraction", 10),
@@ -2147,39 +2181,49 @@ function openFormModal(existing = null, seed = null) {
       signatureCity: gca("signatureCity", 100),
       signatureDate: gca("signatureDate", 30),
       secondProponentRelation: gca("secondProponentRelation", 40),
-    };
+    });
 
+    const VALID_FORM_STATUSES = ["PENDENTE", "EM_ANALISE", "APROVADA", "AJUSTES"];
+    const rawStatus = String(fd.get("status") || "PENDENTE");
+    const safeStatus = VALID_FORM_STATUSES.includes(rawStatus) ? rawStatus : "PENDENTE";
     const sigCityDate = [creditAnalysis.signatureCity, creditAnalysis.signatureDate].filter(Boolean).join(", ");
     const payload = {
-      personType: f.personType || "PF",
-      fullNameOrCompany: buyer1.fullName,
-      cpfOrCnpj: buyer1.cpf,
-      rgOrIe: buyer1.rg,
-      birthOrFoundingDate: buyer1.birthDate,
-      nationalityOrSegment: buyer1.nationality,
-      maritalStatusOrTaxRegime: buyer1.maritalStatus,
-      professionOrLegalNature: buyer1.profession,
-      email: buyer1.email,
-      phone: buyer1.mobilePhone || buyer1.homePhone,
-      secondaryPhone: buyer1.homePhone || buyer1.recadoPhone,
+      personType: f.personType === "PJ" ? "PJ" : "PF",
+      fullNameOrCompany: String(buyer1.fullName || "").trim().slice(0, 160),
+      cpfOrCnpj: String(buyer1.cpf || "").trim().slice(0, 32),
+      rgOrIe: String(buyer1.rg || "").trim().slice(0, 60),
+      birthOrFoundingDate: String(buyer1.birthDate || "").trim().slice(0, 30),
+      nationalityOrSegment: String(buyer1.nationality || "").trim().slice(0, 100),
+      maritalStatusOrTaxRegime: String(buyer1.maritalStatus || "").trim().slice(0, 80),
+      professionOrLegalNature: String(buyer1.profession || "").trim().slice(0, 120),
+      email: String(buyer1.email || "").trim().slice(0, 160),
+      phone: String(buyer1.mobilePhone || buyer1.homePhone || "").trim().slice(0, 40),
+      secondaryPhone: String(buyer1.homePhone || buyer1.recadoPhone || "").trim().slice(0, 40),
       fullAddress: [buyer1.address, buyer1.complement, buyer1.neighborhood].filter(Boolean).join(", ").slice(0, 300),
-      zipCode: buyer1.zipCode,
-      cityState: [buyer1.city, buyer1.state].filter(Boolean).join("/"),
-      monthlyIncomeOrRevenue: buyer1.formalGrossIncome || buyer1.otherIncomeValue,
+      zipCode: String(buyer1.zipCode || "").trim().slice(0, 20),
+      cityState: [buyer1.city, buyer1.state].filter(Boolean).join("/").slice(0, 120),
+      monthlyIncomeOrRevenue: String(buyer1.formalGrossIncome || buyer1.otherIncomeValue || "").trim().slice(0, 60),
       observations: String(fd.get("observations") || "").trim().slice(0, 2000),
-      enterprise: creditAnalysis.propertyAddress || f.enterprise || "",
-      tower: f.tower || "",
-      unit: f.unit || "",
+      enterprise: String(creditAnalysis.propertyAddress || f.enterprise || "").trim().slice(0, 160),
+      tower: String(f.tower || "").trim().slice(0, 60),
+      unit: String(f.unit || "").trim().slice(0, 60),
       brokerName: String(fd.get("brokerName") || "").trim().slice(0, 120),
       brokerPhone: String(fd.get("brokerPhone") || "").trim().slice(0, 40),
       signatureDateText: sigCityDate.slice(0, 80),
       buyer1,
       buyer2,
       creditAnalysis,
-      status: String(fd.get("status") || "PENDENTE"),
+      status: safeStatus,
       syncStatus: "SYNCED",
       updatedAt: serverTimestamp(),
     };
+
+    const submitBtn = document.querySelector("button[form='reg-form'][type='submit']");
+    const prevLabel = submitBtn?.textContent || "Salvar ficha";
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Salvando...";
+    }
 
     try {
       const colRef = teamCol("registrationForms");
@@ -2192,7 +2236,14 @@ function openFormModal(existing = null, seed = null) {
       }
       closeModal();
     } catch (err) {
-      showToast(`Erro ao salvar ficha: ${err.message}`);
+      const msg = `Erro ao salvar ficha: ${err?.message || "verifique os campos e sua permissão"}`;
+      setFormError(msg);
+      showToast(msg);
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevLabel;
+      }
     }
   });
 }

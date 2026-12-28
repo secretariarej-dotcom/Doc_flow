@@ -34,30 +34,71 @@ function attr(v) {
 export function createUserModals(ctx) {
   const { state, $, modalRoot, teamCol, teamDoc, addDoc, updateDoc, serverTimestamp, showToast } = ctx;
 
+  const cleanMap = (obj) => {
+    const out = {};
+    Object.entries(obj || {}).forEach(([k, v]) => {
+      if (v === undefined) return;
+      if (typeof v === "number" && !Number.isFinite(v)) return;
+      if (Array.isArray(v)) {
+        out[k] = v.map((item) => (item && typeof item === "object" ? cleanMap(item) : item)).filter((item) => item !== undefined);
+      } else if (v && typeof v === "object") {
+        out[k] = cleanMap(v);
+      } else {
+        out[k] = v;
+      }
+    });
+    return out;
+  };
+
   function openShell(title, bodyHtml, onSubmit) {
     modalRoot.innerHTML = `<div class="modal">
       <div class="modal-header">
         <h3>${escapeHtml(title)}</h3>
         <button type="button" class="btn btn-outline btn-sm" id="um-close">Fechar</button>
       </div>
-      <form id="um-form" style="display:flex;flex-direction:column;min-height:0;flex:1;">
-        <div class="modal-body">${bodyHtml}</div>
+      <form id="um-form" novalidate style="display:flex;flex-direction:column;min-height:0;flex:1;">
+        <div class="modal-body">
+          <div id="um-error" class="status-banner error hidden" role="alert"></div>
+          ${bodyHtml}
+        </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" id="um-cancel">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Salvar</button>
+          <button type="submit" class="btn btn-primary" id="um-submit">Salvar</button>
         </div>
       </form>
     </div>`;
     modalRoot.classList.remove("hidden");
     const close = () => { modalRoot.classList.add("hidden"); modalRoot.innerHTML = ""; };
+    const setErr = (msg) => {
+      const el = modalRoot.querySelector("#um-error");
+      if (!el) return;
+      if (!msg) {
+        el.classList.add("hidden");
+        el.textContent = "";
+        return;
+      }
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
     modalRoot.querySelector("#um-close")?.addEventListener("click", close);
     modalRoot.querySelector("#um-cancel")?.addEventListener("click", close);
     modalRoot.querySelector("#um-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
+      setErr("");
+      const btn = modalRoot.querySelector("#um-submit");
+      if (btn) { btn.disabled = true; btn.textContent = "Salvando..."; }
       try {
         await onSubmit(close);
       } catch (err) {
-        showToast(`Erro ao salvar: ${err?.message || "verifique os dados"}`);
+        const msg = `Erro ao salvar: ${err?.message || "verifique os dados"}`;
+        setErr(msg);
+        showToast(msg);
+      } finally {
+        if (btn && document.body.contains(btn)) {
+          btn.disabled = false;
+          btn.textContent = "Salvar";
+        }
       }
     });
     return close;
@@ -427,9 +468,16 @@ export function createUserModals(ctx) {
     const open = (snapshot = null) => {
       openShell(existing ? "Editar Ficha Cadastral" : "Nova Ficha Cadastral", formContent(), async (close) => {
         const name = $("#uf-name").value.trim().slice(0, 160);
+        if (!name) {
+          $("#uf-name")?.focus();
+          throw new Error("Informe o nome completo do 1º proponente.");
+        }
+        if (sig1.length > 60000 || sig2.length > 60000) {
+          throw new Error("Uma das assinaturas excede o tamanho permitido. Limpe e assine novamente.");
+        }
         const cpf = $("#uf-cpf").value.trim().slice(0, 32);
-        const checkedDocs = Array.from(modalRoot.querySelectorAll("input[name='uf-doccheck']:checked")).map((i) => i.value).slice(0, 16);
-        const nextCa = {
+        const checkedDocs = Array.from(modalRoot.querySelectorAll("input[name='uf-doccheck']:checked")).map((i) => String(i.value)).slice(0, 16);
+        const nextCa = cleanMap({
           ...ca,
           propertyAddress: $("#uf-ent").value.trim(),
           propertyComplement: $("#uf-unit").value.trim(),
@@ -441,9 +489,11 @@ export function createUserModals(ctx) {
           amortizationSystem: $("#uf-amort").value,
           willUseFgts: parseNumber($("#uf-fgts").value) > 0 ? "Sim" : "Não",
           signatureDate: todayPtBr(),
-        };
+        });
+        const VALID_FORM_STATUSES = ["PENDENTE", "EM_ANALISE", "APROVADA", "AJUSTES"];
+        const safeStatus = VALID_FORM_STATUSES.includes(existing?.status) ? existing.status : "PENDENTE";
         const payload = {
-          personType: "PF",
+          personType: f.personType === "PJ" ? "PJ" : "PF",
           clientId: String(f.clientId || "").slice(0, 128),
           fullNameOrCompany: name,
           cpfOrCnpj: cpf,
@@ -455,8 +505,8 @@ export function createUserModals(ctx) {
           monthlyIncomeOrRevenue: $("#uf-income").value.trim().slice(0, 60),
           enterprise: $("#uf-ent").value.trim().slice(0, 160),
           unit: $("#uf-unit").value.trim().slice(0, 60),
-          brokerName: f.brokerName || String(state.user.displayName || "").slice(0, 120),
-          buyer1: {
+          brokerName: String(f.brokerName || state.user.displayName || "").trim().slice(0, 120),
+          buyer1: cleanMap({
             ...(f.buyer1 || {}),
             fullName: name,
             cpf,
@@ -466,18 +516,18 @@ export function createUserModals(ctx) {
             email: $("#uf-email").value.trim(),
             profession: $("#uf-prof").value.trim(),
             formalGrossIncome: $("#uf-income").value.trim(),
-          },
-          buyer2: {
+          }),
+          buyer2: cleanMap({
             ...(f.buyer2 || {}),
             fullName: $("#uf-b2-name").value.trim(),
             cpf: $("#uf-b2-cpf").value.trim(),
-          },
+          }),
           creditAnalysis: nextCa,
           attachedDocs: checkedDocs,
           observations: $("#uf-obs").value.trim().slice(0, 2000),
           signatureBuyer1Base64: sig1,
           signatureBuyer2Base64: sig2,
-          status: existing?.status || "PENDENTE",
+          status: safeStatus,
           syncStatus: "SYNCED",
           updatedAt: serverTimestamp(),
         };
@@ -487,7 +537,7 @@ export function createUserModals(ctx) {
           await addDoc(teamCol("registrationForms"), {
             ...payload,
             userId: state.user.uid,
-            createdByEmail: String(state.user.email || "").toLowerCase(),
+            createdByEmail: String(state.user.email || "").toLowerCase().slice(0, 160),
             createdByName: String(state.user.displayName || "").slice(0, 120),
             createdAt: serverTimestamp(),
           });
