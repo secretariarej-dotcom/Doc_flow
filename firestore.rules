@@ -629,6 +629,20 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['documentType', 'documentId', 'documentTitle', 'signerName', 'signerDocument', 'signerEmail', 'signerPhone', 'channel', 'externalUrl', 'signatureBase64', 'sentDate', 'signedDate', 'status', 'notes', 'createdByEmail', 'createdByName', 'updatedAt']);
         allow delete: if isValidId(sigId) && (isAdmin() || (isTeamMember() && existing().userId == request.auth.uid));
       }
+
+      match /settings/{settingId} {
+        allow get: if isTeamMember();
+        allow list, delete: if isAdmin();
+        allow create, update: if isAdmin() &&
+          settingId == 'ai' &&
+          incoming().keys().hasOnly(['geminiApiKey', 'updatedByEmail', 'updatedAt']) &&
+          incoming().geminiApiKey is string &&
+          incoming().geminiApiKey.size() >= 10 &&
+          incoming().geminiApiKey.size() <= 200 &&
+          isOptionalString(incoming(), 'updatedByEmail', 160) &&
+          incoming().updatedAt is timestamp &&
+          incoming().updatedAt <= request.time;
+      }
     }
 
     // --- PRIVATE PER-USER COLLECTIONS (OCR History, Integrations & Legacy Migration) ---
