@@ -48,7 +48,8 @@ import {
   reassembleAttachments,
   openSignaturePadDialog,
 } from "./user-helpers.js?v=20261227u1";
-import { createUserModals } from "./user-modals.js?v=20261227u1";
+import { createUserModals } from "./user-modals.js?v=20261228b";
+import { openOcrUploadModal } from "../ocr-helper.js?v=20261228b";
 
 const VIEW_META = {
   home: { title: "Início", subtitle: "Seus registros pessoais sincronizados" },
@@ -1387,6 +1388,14 @@ function bindEvents() {
     if ($("#send-unit") && !$("#send-unit").value.trim()) $("#send-unit").value = f.unit || f.creditAnalysis?.propertyComplement || "";
   });
   $("#send-dossier-form")?.addEventListener("submit", handleSendDossier);
+  $("#btn-send-ocr")?.addEventListener("click", () => {
+    openOcrUploadModal($("#modal-root"), (res) => {
+      if ($("#send-client-name")) $("#send-client-name").value = res.name || $("#send-client-name").value;
+      if ($("#send-client-doc")) $("#send-client-doc").value = res.documentNumber || $("#send-client-doc").value;
+      if ($("#send-enterprise")) $("#send-enterprise").value = res.enterprise || $("#send-enterprise").value;
+      if ($("#send-unit")) $("#send-unit").value = res.unit || $("#send-unit").value;
+    }, showToast);
+  });
 }
 
 captureInviteTokenFromUrl();
