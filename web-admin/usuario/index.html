@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f2942" />
+  <title>DocFlow — Área do Usuário</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./user-styles.css?v=20261227u1" />
+</head>
+<body>
+  <!-- Auth Screen -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="brand-mark">
+        <img src="../assets/logo_rej_imoveis.png" alt="R&amp;J Imóveis" class="brand-logo" />
+        <div>
+          <div class="brand-title">DocFlow</div>
+          <div class="brand-sub">Área do Usuário • R&amp;J Imóveis</div>
+        </div>
+      </div>
+      <h1>Seus cadastros, propostas e envios em um só lugar</h1>
+      <p>Entre com sua conta Google para criar clientes, propostas e fichas cadastrais, enviar documentos para a secretaria e assinar direto pela tela.</p>
+
+      <button id="btn-google-login" class="btn btn-accent btn-block" type="button">
+        Entrar com Google
+      </button>
+
+      <div id="auth-error" class="auth-error hidden"></div>
+
+      <details class="config-details" id="firebase-config-panel">
+        <summary>Configuração Firebase Web (1º acesso neste navegador)</summary>
+        <div class="config-grid">
+          <label class="field">API Key (Web App)
+            <input id="cfg-api-key" type="password" placeholder="AIza..." autocomplete="off" />
+          </label>
+          <label class="field">App ID (Web App)
+            <input id="cfg-app-id" type="text" placeholder="1:955623577316:web:..." />
+          </label>
+          <label class="field">Auth Domain
+            <input id="cfg-auth-domain" type="text" value="gen-lang-client-0495927154.firebaseapp.com" />
+          </label>
+          <label class="field">Project ID
+            <input id="cfg-project-id" type="text" value="gen-lang-client-0495927154" />
+          </label>
+          <label class="field">Firestore Database ID
+            <input id="cfg-database-id" type="text" value="ai-studio-android-docflow-ca6b3cea-fa73-42ce-b38c-4063fba480d1" />
+          </label>
+          <button id="btn-save-config" class="btn btn-primary btn-sm" type="button">Salvar configuração</button>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <!-- Access Gate -->
+  <section id="access-gate-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="brand-mark">
+        <img src="../assets/logo_rej_imoveis.png" alt="R&amp;J Imóveis" class="brand-logo" />
+        <div>
+          <div class="brand-title">DocFlow Usuário</div>
+          <div class="brand-sub" id="gate-user-email"></div>
+        </div>
+      </div>
+      <h1 id="gate-title">Acesso restrito</h1>
+      <p id="gate-message">Sua conta ainda não foi liberada pela secretaria. Solicite seu acesso abaixo para começar a usar o DocFlow.</p>
+      <div id="gate-status-badge" class="hidden" style="margin-bottom:14px;"></div>
+      <button id="btn-request-access" class="btn btn-accent btn-block" type="button">Solicitar acesso à secretaria</button>
+      <button id="btn-gate-logout" class="btn btn-outline btn-block" type="button" style="margin-top:10px;">Trocar conta Google</button>
+    </div>
+  </section>
+
+  <!-- Main User Shell -->
+  <div id="user-shell" class="user-shell hidden">
+    <aside class="side-rail">
+      <div class="brand-mark">
+        <img src="../assets/logo_rej_imoveis.png" alt="R&amp;J Imóveis" class="brand-logo" />
+        <div>
+          <div class="brand-title">DocFlow</div>
+          <div class="brand-sub">Portal do Usuário</div>
+        </div>
+      </div>
+
+      <nav class="rail-nav" aria-label="Menu principal">
+        <button class="nav-btn active" data-view="home" type="button"><span class="nav-icon">🏠</span><span>Início</span></button>
+        <button class="nav-btn" data-view="send" type="button"><span class="nav-icon">📤</span><span>Enviar Dossiê</span></button>
+        <button class="nav-btn" data-view="proposals" type="button"><span class="nav-icon">📄</span><span>Propostas</span></button>
+        <button class="nav-btn" data-view="forms" type="button"><span class="nav-icon">📋</span><span>Fichas</span></button>
+        <button class="nav-btn" data-view="clients" type="button"><span class="nav-icon">👥</span><span>Clientes</span></button>
+        <button class="nav-btn" data-view="secretary" type="button"><span class="nav-icon">💼</span><span>Secretaria</span></button>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="user-chip">
+          <strong id="rail-user-name">Usuário</strong>
+          <span id="rail-user-email"></span>
+        </div>
+        <a id="link-admin-panel" href="../" class="btn btn-light btn-sm btn-block hidden">Painel Admin</a>
+        <button id="btn-logout" class="btn btn-light btn-sm btn-block" type="button">Sair</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <img src="../assets/logo_rej_imoveis.png" alt="R&amp;J Imóveis" class="topbar-logo" />
+          <div style="min-width:0;">
+            <h2 id="page-title">Início</h2>
+            <div class="topbar-sub" id="page-subtitle">Seus registros pessoais sincronizados</div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-sync" class="btn btn-outline btn-sm" type="button">Atualizar</button>
+          <button id="btn-logout-mobile" class="btn btn-outline btn-sm" type="button">Sair</button>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <div id="sync-banner" class="status-banner hidden" role="status"></div>
+
+        <!-- Home -->
+        <section id="view-home">
+          <div class="hero-card">
+            <span class="hero-badge">DOCFLOW • USUÁRIO</span>
+            <h1 id="home-greeting">Olá!</h1>
+            <p>Cadastre clientes, preencha propostas e fichas cadastrais com assinatura na tela e envie tudo direto para a secretaria em um clique.</p>
+            <div class="hero-actions">
+              <button class="btn btn-light" data-goto="send" type="button">Enviar documentos</button>
+              <button class="btn btn-accent" id="btn-hero-new-form" type="button">+ Nova Ficha</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card" data-goto="clients">
+              <div class="kpi-label">Meus Clientes</div>
+              <div class="kpi-value" id="kpi-clients">0</div>
+              <div class="kpi-meta">PF e PJ</div>
+            </div>
+            <div class="kpi-card" data-goto="proposals">
+              <div class="kpi-label">Propostas</div>
+              <div class="kpi-value" id="kpi-proposals">0</div>
+              <div class="kpi-meta" id="kpi-proposals-meta">0 aprovadas</div>
+            </div>
+            <div class="kpi-card" data-goto="forms">
+              <div class="kpi-label">Fichas</div>
+              <div class="kpi-value" id="kpi-forms">0</div>
+              <div class="kpi-meta" id="kpi-forms-meta">0 em análise</div>
+            </div>
+            <div class="kpi-card" data-goto="send">
+              <div class="kpi-label">Envios</div>
+              <div class="kpi-value" id="kpi-submissions">0</div>
+              <div class="kpi-meta" id="kpi-submissions-meta">Acompanhe aqui</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Ações rápidas</h3>
+            </div>
+            <div class="quick-grid">
+              <button class="btn btn-outline" id="qa-new-client" type="button">+ Cliente</button>
+              <button class="btn btn-outline" id="qa-new-proposal" type="button">+ Proposta</button>
+              <button class="btn btn-outline" id="qa-new-form" type="button">+ Ficha</button>
+              <button class="btn btn-primary" data-goto="secretary" type="button">Secretaria</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Meus últimos envios</h3>
+              <button class="btn btn-outline btn-sm" data-goto="send" type="button">Ver todos</button>
+            </div>
+            <div id="home-submissions-list" class="record-list"></div>
+          </div>
+        </section>
+
+        <!-- Send Dossier -->
+        <section id="view-send" class="hidden">
+          <div class="card">
+            <div class="card-header">
+              <h3>Enviar dossiê para a Secretaria</h3>
+            </div>
+            <form id="send-dossier-form" style="display:grid;gap:12px;">
+              <div class="form-grid">
+                <label class="field">Proposta (opcional)
+                  <select id="send-proposal-select"><option value="">Nenhuma selecionada</option></select>
+                </label>
+                <label class="field">Ficha Cadastral (opcional)
+                  <select id="send-form-select"><option value="">Nenhuma selecionada</option></select>
+                </label>
+              </div>
+              <div class="form-grid">
+                <label class="field">Nome do Cliente *
+                  <input id="send-client-name" type="text" placeholder="Ex.: Maria Oliveira" required />
+                </label>
+                <label class="field">CPF / CNPJ
+                  <input id="send-client-doc" type="text" placeholder="000.000.000-00" />
+                </label>
+              </div>
+              <div class="form-grid">
+                <label class="field">Empreendimento
+                  <input id="send-enterprise" type="text" placeholder="Nome do empreendimento" />
+                </label>
+                <label class="field">Unidade
+                  <input id="send-unit" type="text" placeholder="Ex.: 402" />
+                </label>
+              </div>
+
+              <div>
+                <label class="dropzone" for="send-file-input">
+                  <strong style="color:var(--navy);">Anexar documentos (PDF, JPG ou PNG)</strong>
+                  <span style="font-size:12px;color:var(--text-subtle);">Toque para escolher RG, CNH, comprovante de renda/residência (até 6 MB por arquivo)</span>
+                </label>
+                <input id="send-file-input" type="file" accept="application/pdf,image/jpeg,image/png" multiple class="hidden" />
+                <div id="send-files-preview" class="file-chip-list"></div>
+              </div>
+
+              <label class="field">Observações para a secretaria
+                <textarea id="send-notes" rows="2" placeholder="Informações adicionais sobre a análise..."></textarea>
+              </label>
+
+              <button id="btn-submit-dossier" class="btn btn-accent btn-block" type="submit">
+                Enviar agora para a Secretaria
+              </button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Envios realizados</h3>
+            </div>
+            <div id="submissions-list" class="record-list"></div>
+          </div>
+        </section>
+
+        <!-- Proposals -->
+        <section id="view-proposals" class="hidden">
+          <div class="toolbar">
+            <input id="proposals-search" class="search-input" type="text" placeholder="Buscar por cliente, número ou empreendimento..." />
+            <button id="btn-new-proposal" class="btn btn-accent" type="button">+ Nova Proposta</button>
+          </div>
+          <div id="proposals-list" class="record-list"></div>
+        </section>
+
+        <!-- Forms -->
+        <section id="view-forms" class="hidden">
+          <div class="toolbar">
+            <input id="forms-search" class="search-input" type="text" placeholder="Buscar por nome, CPF ou empreendimento..." />
+            <button id="btn-new-form" class="btn btn-primary" type="button">+ Nova Ficha</button>
+          </div>
+          <div id="forms-list" class="record-list"></div>
+        </section>
+
+        <!-- Clients -->
+        <section id="view-clients" class="hidden">
+          <div class="toolbar">
+            <input id="clients-search" class="search-input" type="text" placeholder="Buscar por nome, CPF/CNPJ ou telefone..." />
+            <button id="btn-new-client" class="btn btn-primary" type="button">+ Novo Cliente</button>
+          </div>
+          <div id="clients-list" class="record-list"></div>
+        </section>
+
+        <!-- User Sales Secretary -->
+        <section id="view-secretary" class="hidden">
+          <div class="subtab-bar" role="tablist" aria-label="Abas da minha secretaria">
+            <button class="subtab-btn active" data-sectab="comissoes" type="button">Comissões</button>
+            <button class="subtab-btn" data-sectab="contratos" type="button">Contratos</button>
+            <button class="subtab-btn" data-sectab="webopay" type="button">WeboPay</button>
+            <button class="subtab-btn" data-sectab="assinaturas" type="button">Assinaturas</button>
+          </div>
+          <div id="secretary-list" class="record-list"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav id="mobile-nav" class="mobile-nav hidden" aria-label="Navegação inferior">
+    <button class="nav-btn active" data-view="home" type="button"><span class="nav-icon">🏠</span><span>Início</span></button>
+    <button class="nav-btn" data-view="send" type="button"><span class="nav-icon">📤</span><span>Enviar</span></button>
+    <button class="nav-btn" data-view="proposals" type="button"><span class="nav-icon">📄</span><span>Propostas</span></button>
+    <button class="nav-btn" data-view="forms" type="button"><span class="nav-icon">📋</span><span>Fichas</span></button>
+    <button class="nav-btn" data-view="clients" type="button"><span class="nav-icon">👥</span><span>Clientes</span></button>
+    <button class="nav-btn" data-view="secretary" type="button"><span class="nav-icon">💼</span><span>Secretaria</span></button>
+  </nav>
+
+  <!-- Modals & Print -->
+  <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true"></div>
+  <div id="print-area" class="print-area"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./user-app.js?v=20261227u1"></script>
+</body>
+</html>
