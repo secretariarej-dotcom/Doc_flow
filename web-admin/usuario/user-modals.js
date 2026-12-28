@@ -10,7 +10,7 @@ import {
   lookupViaCep,
   openSignaturePadDialog,
 } from "./user-helpers.js?v=20261227u1";
-import { openOcrUploadModal } from "../ocr-helper.js?v=20261228b";
+import { openOcrUploadModal } from "../ocr-helper.js?v=20261228c";
 
 const ATTACHED_DOCS = [
   "Documentos de Identidade",
@@ -64,7 +64,8 @@ export function createUserModals(ctx) {
   }
 
   function openClientModal(existing = null) {
-    const c = { personType: "PF", source: "MANUAL", syncStatus: "SYNCED", ...(existing || {}) };
+    let clientSource = existing?.source || "MANUAL";
+    const c = { personType: "PF", source: clientSource, syncStatus: "SYNCED", ...(existing || {}) };
     openShell(existing ? "Editar Cliente" : "Novo Cliente", `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <span style="font-size:12.5px;color:var(--text-muted);">Preencha manualmente ou use IA para extrair dados de RG, CNH ou CPF.</span>
@@ -132,7 +133,7 @@ export function createUserModals(ctx) {
         city: $("#uc-city").value.trim().slice(0, 100),
         state: $("#uc-state").value.trim().toUpperCase().slice(0, 40),
         notes: $("#uc-notes").value.trim().slice(0, 2000),
-        source: existing?.source || "MANUAL",
+        source: clientSource,
         syncStatus: "SYNCED",
         updatedAt: serverTimestamp(),
       };
@@ -164,18 +165,20 @@ export function createUserModals(ctx) {
       $("#uc-cep").value = r.zipCode;
     });
     $("#uc-ocr-btn")?.addEventListener("click", () => {
-      openOcrUploadModal(modalRoot, (res) => {
-        if ($("#uc-name")) $("#uc-name").value = res.name || $("#uc-name").value;
-        if ($("#uc-doc")) $("#uc-doc").value = res.documentNumber || $("#uc-doc").value;
-        if ($("#uc-rg")) $("#uc-rg").value = res.rgOrStateReg || $("#uc-rg").value;
-        if ($("#uc-phone")) $("#uc-phone").value = res.phone || $("#uc-phone").value;
-        if ($("#uc-email")) $("#uc-email").value = res.email || $("#uc-email").value;
-        if ($("#uc-cep")) $("#uc-cep").value = res.zipCode || $("#uc-cep").value;
-        if ($("#uc-street")) $("#uc-street").value = res.street || $("#uc-street").value;
-        if ($("#uc-num")) $("#uc-num").value = res.number || $("#uc-num").value;
-        if ($("#uc-neigh")) $("#uc-neigh").value = res.neighborhood || $("#uc-neigh").value;
-        if ($("#uc-city")) $("#uc-city").value = res.city || $("#uc-city").value;
-        if ($("#uc-state")) $("#uc-state").value = res.state || $("#uc-state").value;
+      openOcrUploadModal(modalRoot, (res, file) => {
+        clientSource = "OCR";
+        if ($("#uc-name") && res.name) $("#uc-name").value = res.name;
+        if ($("#uc-doc") && res.documentNumber) $("#uc-doc").value = res.documentNumber;
+        if ($("#uc-rg") && res.rgOrStateReg) $("#uc-rg").value = res.rgOrStateReg;
+        if ($("#uc-phone") && res.phone) $("#uc-phone").value = res.phone;
+        if ($("#uc-email") && res.email) $("#uc-email").value = res.email;
+        if ($("#uc-cep") && res.zipCode) $("#uc-cep").value = res.zipCode;
+        if ($("#uc-street") && res.street) $("#uc-street").value = res.street;
+        if ($("#uc-num") && res.number) $("#uc-num").value = res.number;
+        if ($("#uc-neigh") && res.neighborhood) $("#uc-neigh").value = res.neighborhood;
+        if ($("#uc-city") && res.city) $("#uc-city").value = res.city;
+        if ($("#uc-state") && res.state) $("#uc-state").value = res.state;
+        ctx.onOcrExtracted?.(res, file, "CLIENT");
       }, showToast);
     });
   }
@@ -542,20 +545,16 @@ export function createUserModals(ctx) {
         });
       });
       $("#uf-ocr-btn")?.addEventListener("click", () => {
-        const snap = takeSnapshot();
-        openOcrUploadModal(modalRoot, (res) => {
-          const nextSnap = {
-            ...snap,
-            "#uf-name": res.name || snap["#uf-name"],
-            "#uf-cpf": res.documentNumber || snap["#uf-cpf"],
-            "#uf-rg": res.rgOrStateReg || snap["#uf-rg"],
-            "#uf-phone": res.phone || snap["#uf-phone"],
-            "#uf-email": res.email || snap["#uf-email"],
-            "#uf-income": res.monthlyIncome || snap["#uf-income"],
-            "#uf-ent": res.enterprise || snap["#uf-ent"],
-            "#uf-unit": res.unit || snap["#uf-unit"],
-          };
-          open(nextSnap);
+        openOcrUploadModal(modalRoot, (res, file) => {
+          if ($("#uf-name") && res.name) $("#uf-name").value = res.name;
+          if ($("#uf-cpf") && res.documentNumber) $("#uf-cpf").value = res.documentNumber;
+          if ($("#uf-rg") && res.rgOrStateReg) $("#uf-rg").value = res.rgOrStateReg;
+          if ($("#uf-phone") && res.phone) $("#uf-phone").value = res.phone;
+          if ($("#uf-email") && res.email) $("#uf-email").value = res.email;
+          if ($("#uf-income") && res.monthlyIncome) $("#uf-income").value = res.monthlyIncome;
+          if ($("#uf-ent") && res.enterprise) $("#uf-ent").value = res.enterprise;
+          if ($("#uf-unit") && res.unit) $("#uf-unit").value = res.unit;
+          ctx.onOcrExtracted?.(res, file, "FORM");
         }, showToast);
       });
     };

@@ -48,8 +48,8 @@ import {
   reassembleAttachments,
   openSignaturePadDialog,
 } from "./user-helpers.js?v=20261227u1";
-import { createUserModals } from "./user-modals.js?v=20261228b";
-import { openOcrUploadModal } from "../ocr-helper.js?v=20261228b";
+import { createUserModals } from "./user-modals.js?v=20261228c";
+import { openOcrUploadModal } from "../ocr-helper.js?v=20261228c";
 
 const VIEW_META = {
   home: { title: "Início", subtitle: "Seus registros pessoais sincronizados" },
@@ -1208,6 +1208,27 @@ function goToSendWithSeed({ proposalId = "", formId = "", clientName = "", clien
   showToast("Dados preenchidos — adicione os anexos e envie.");
 }
 
+async function saveOcrHistoryRecord(res, appliedTo = "WEB") {
+  if (!state.user || !state.db || !res) return;
+  try {
+    const payload = {
+      userId: state.user.uid,
+      documentType: String(res.documentType || "OUTRO").trim().slice(0, 60) || "OUTRO",
+      rawText: String(res.rawText || "").slice(0, 8000),
+      appliedTo: String(appliedTo || "WEB").trim().slice(0, 40),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const extractedName = String(res.name || "").trim().slice(0, 160);
+    const extractedDoc = String(res.documentNumber || "").trim().slice(0, 40);
+    if (extractedName) payload.extractedName = extractedName;
+    if (extractedDoc) payload.extractedDocument = extractedDoc;
+    await addDoc(collection(state.db, "users", state.user.uid, "ocrHistory"), payload);
+  } catch (err) {
+    showToast(`OCR preenchido, mas falhou ao salvar no histórico: ${err?.message || "erro no Firestore"}`);
+  }
+}
+
 const modals = createUserModals({
   state,
   $,
@@ -1218,6 +1239,7 @@ const modals = createUserModals({
   updateDoc,
   serverTimestamp,
   showToast,
+  onOcrExtracted: (res, _file, appliedTo) => saveOcrHistoryRecord(res, appliedTo),
 });
 
 function bindEvents() {
@@ -1389,11 +1411,16 @@ function bindEvents() {
   });
   $("#send-dossier-form")?.addEventListener("submit", handleSendDossier);
   $("#btn-send-ocr")?.addEventListener("click", () => {
-    openOcrUploadModal($("#modal-root"), (res) => {
-      if ($("#send-client-name")) $("#send-client-name").value = res.name || $("#send-client-name").value;
-      if ($("#send-client-doc")) $("#send-client-doc").value = res.documentNumber || $("#send-client-doc").value;
-      if ($("#send-enterprise")) $("#send-enterprise").value = res.enterprise || $("#send-enterprise").value;
-      if ($("#send-unit")) $("#send-unit").value = res.unit || $("#send-unit").value;
+    openOcrUploadModal($("#modal-root"), (res, file) => {
+      if ($("#send-client-name") && res.name) $("#send-client-name").value = res.name;
+      if ($("#send-client-doc") && res.documentNumber) $("#send-client-doc").value = res.documentNumber;
+      if ($("#send-enterprise") && res.enterprise) $("#send-enterprise").value = res.enterprise;
+      if ($("#send-unit") && res.unit) $("#send-unit").value = res.unit;
+      if (file) {
+        handleFilesSelected([file]);
+        showToast("Documento escaneado anexado ao dossiê! Clique em Enviar para salvar.");
+      }
+      saveOcrHistoryRecord(res, "DOSSIER");
     }, showToast);
   });
 }

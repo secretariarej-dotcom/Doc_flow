@@ -380,6 +380,9 @@ class DocFlowViewModel(
                             confidenceNote = draft.confidenceNote
                         )
                     )
+                    historyResult.onFailure { err ->
+                        _toastMessage.value = "Leitura concluída, mas falhou ao salvar no histórico: ${err.localizedMessage ?: "erro no Firestore"}"
+                    }
                     val savedDraft = draft.copy(ocrHistoryId = historyResult.getOrNull().orEmpty())
                     _ocrState.value = OcrProcessState.Success(savedDraft)
                 }.onFailure { err ->
