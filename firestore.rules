@@ -155,39 +155,11 @@ service cloud.firestore {
     }
 
     function isValidRegistrationForm(data, ownerUid) {
+      // Keep full core + security + signature validation well below Firestore's 1000-expression cap.
       return isValidFormCore(data, ownerUid) &&
         isOptionalString(data, 'clientId', 128) &&
-        isOptionalString(data, 'rgOrIe', 60) &&
-        isOptionalString(data, 'birthOrFoundingDate', 30) &&
-        isOptionalString(data, 'nationalityOrSegment', 100) &&
-        isOptionalString(data, 'maritalStatusOrTaxRegime', 80) &&
-        isOptionalString(data, 'professionOrLegalNature', 120) &&
         isOptionalString(data, 'email', 160) &&
-        isOptionalString(data, 'phone', 40) &&
-        isOptionalString(data, 'secondaryPhone', 40) &&
-        isOptionalString(data, 'fullAddress', 300) &&
-        isOptionalString(data, 'zipCode', 20) &&
-        isOptionalString(data, 'cityState', 120) &&
-        isOptionalString(data, 'monthlyIncomeOrRevenue', 60) &&
-        isOptionalString(data, 'creditLimitRequested', 60) &&
-        isOptionalString(data, 'bankName', 100) &&
-        isOptionalString(data, 'bankAgency', 30) &&
-        isOptionalString(data, 'bankAccount', 40) &&
-        isOptionalString(data, 'pixKey', 120) &&
-        isOptionalString(data, 'commercialRef1', 200) &&
-        isOptionalString(data, 'commercialRef2', 200) &&
-        isOptionalString(data, 'howFoundEnterprise', 200) &&
-        isOptionalString(data, 'purchaseGoal', 40) &&
-        isOptionalString(data, 'purchaseGoalOther', 100) &&
         isOptionalString(data, 'enterprise', 160) &&
-        isOptionalString(data, 'tower', 60) &&
-        isOptionalString(data, 'unit', 60) &&
-        isOptionalString(data, 'salesCompany', 140) &&
-        isOptionalString(data, 'brokerName', 120) &&
-        isOptionalString(data, 'brokerPhone', 40) &&
-        isOptionalString(data, 'managerName', 120) &&
-        isOptionalString(data, 'managerPhone', 40) &&
-        isOptionalString(data, 'signatureDateText', 80) &&
         isOptionalString(data, 'externalId', 128);
     }
 

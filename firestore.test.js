@@ -919,3 +919,89 @@ test("User invite links strictly grant BROKER (user-only) access via atomic batc
   }));
   await assertSucceeds(adminDb.doc(`${TEAM_PATH}/userInviteLinks/${token}`).delete());
 });
+
+test("Full web-admin and user-portal registrationForms payloads pass under 1000-expression limit", async () => {
+  await seedInvite(BROKER1_EMAIL, "Ana Paula", true);
+  const adminDb = verifiedCtx(ADMIN_UID, ADMIN_EMAIL);
+  const anaDb = verifiedCtx(BROKER1_UID, BROKER1_EMAIL);
+  const { createRequire } = require("node:module");
+  const fbRequire = createRequire(require.resolve("@firebase/rules-unit-testing"));
+  const firebaseCompat = fbRequire("firebase/compat/app").default;
+  fbRequire("firebase/compat/firestore");
+  const ts = firebaseCompat.firestore.FieldValue.serverTimestamp();
+
+  const fullForm = (ownerUid) => ({
+    userId: ownerUid,
+    personType: "PF",
+    clientId: "cli_1",
+    fullNameOrCompany: "Maria Silva",
+    cpfOrCnpj: "123.456.789-00",
+    rgOrIe: "12.345.678-9",
+    birthOrFoundingDate: "10/05/1990",
+    nationalityOrSegment: "Brasileira",
+    maritalStatusOrTaxRegime: "Solteiro(a)",
+    professionOrLegalNature: "Engenheira",
+    email: "maria@email.com",
+    phone: "(11) 99999-9999",
+    secondaryPhone: "(11) 3333-4444",
+    fullAddress: "Rua A, 10, Centro",
+    zipCode: "01001-000",
+    cityState: "São Paulo/SP",
+    monthlyIncomeOrRevenue: "9500,00",
+    creditLimitRequested: "250000,00",
+    bankName: "Banco X",
+    bankAgency: "0001",
+    bankAccount: "12345-6",
+    pixKey: "maria@email.com",
+    commercialRef1: "Ref 1",
+    commercialRef2: "Ref 2",
+    observations: "Obs teste",
+    howFoundEnterprise: "Internet",
+    purchaseGoal: "Moradia",
+    purchaseGoalOther: "",
+    attachedDocs: ["CPF", "Documentos de Identidade"],
+    enterprise: "Residencial Sol",
+    tower: "Torre A",
+    unit: "402",
+    salesCompany: "R&J Imóveis",
+    brokerName: "Ana Paula",
+    brokerPhone: "(11) 98888-7777",
+    managerName: "Carlos",
+    managerPhone: "(11) 97777-6666",
+    buyer1: { fullName: "Maria Silva", cpf: "123.456.789-00", nationality: "Brasileira", dependents: "0" },
+    buyer2: { fullName: "João Silva", cpf: "111.222.333-44" },
+    attorney: { fullName: "" },
+    creditAnalysis: { propertyAddress: "Residencial Sol", saleValue: "350.000,00", amortizationSystem: "SAC" },
+    signatureDateText: "São Paulo, 29/12/2026",
+    signatureBuyer1Base64: "iVBORw0KGgo=",
+    signatureBuyer2Base64: "",
+    status: "PENDENTE",
+    externalId: "ext_1",
+    syncStatus: "SYNCED",
+    createdByEmail: ADMIN_EMAIL,
+    createdByName: "Secretaria",
+    createdAt: ts,
+    updatedAt: ts,
+  });
+
+  // Admin create & update with all 51 keys present
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/registrationForms/full_admin_form`).set(fullForm(ADMIN_UID)));
+  const updAdmin = fullForm(ADMIN_UID);
+  delete updAdmin.userId;
+  delete updAdmin.createdAt;
+  await assertSucceeds(adminDb.doc(`${TEAM_PATH}/registrationForms/full_admin_form`).update({ ...updAdmin, observations: "Atualizada", updatedAt: ts }));
+
+  // Broker create & update with all 51 keys present
+  await assertSucceeds(anaDb.doc(`${TEAM_PATH}/registrationForms/full_broker_form`).set(fullForm(BROKER1_UID)));
+  const updBroker = fullForm(BROKER1_UID);
+  delete updBroker.userId;
+  delete updBroker.createdAt;
+  await assertSucceeds(anaDb.doc(`${TEAM_PATH}/registrationForms/full_broker_form`).update({ ...updBroker, observations: "Ok", updatedAt: ts }));
+
+  // Reject disallowed field
+  await assertFails(adminDb.doc(`${TEAM_PATH}/registrationForms/full_bad_field`).set({ ...fullForm(ADMIN_UID), hacked: true }));
+
+  // Reject oversized signature
+  await assertFails(adminDb.doc(`${TEAM_PATH}/registrationForms/full_bad_sig`).set({ ...fullForm(ADMIN_UID), signatureBuyer1Base64: "a".repeat(60001) }));
+});
+
